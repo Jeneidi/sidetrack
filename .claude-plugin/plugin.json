@@ -1,0 +1,13 @@
+{
+  "name": "sidetrack",
+  "displayName": "sidetrack",
+  "version": "0.1.0",
+  "description": "Diffs what a coding agent actually changed against what you asked for, and flags every out-of-scope edit before you accept it.",
+  "author": {
+    "name": "Mohammad Jeneidi"
+  },
+  "homepage": "https://github.com/Jeneidi/sidetrack",
+  "repository": "https://github.com/Jeneidi/sidetrack",
+  "license": "MIT",
+  "keywords": ["code-review", "scope", "diff", "git", "agent-safety"]
+}

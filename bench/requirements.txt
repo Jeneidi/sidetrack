@@ -1,0 +1,6 @@
+# Bench-only, optional. scripts/scope_report.py itself stays stdlib-only.
+# Used solely for accurate token counts in run_bench.py's token-compression
+# measurement. Without it, run_bench.py falls back to a chars/4 estimate and
+# labels every number from that fallback "estimated" -- it never fails or
+# silently guesses.
+tiktoken
