@@ -1,61 +1,55 @@
 # sidetrack benchmark results
 
-Deterministic benchmark: runs `scripts/scope_report.py` over a 41-scenario
-hand-labeled corpus (`bench/corpus.py`) -- 20 clean (the agent did exactly
-what was asked) and 21 with genuine out-of-scope edits -- and scores every
-(file, flag-type) pair the script could raise against hand labels. No model calls --
-this benchmarks the mechanical detector layer only (`scripts/scope_report.py`); the
-judgment layer (`SKILL.md`, classifying files as in/out of scope) needs a live model
-and a real request, so it is not scored here.
+Mechanical flags on 43 synthetic diffs from `bench/corpus.py`. All edits were requested
+in 22 cases. The other 21 include scope drift. The original labels were
+checked against the tool. This run did not measure Claude's scope judgments.
+See [raw results](results.jsonl) for each diff, report and measurement.
 
-**Precision: 1.000**  (TP=33, FP=0)
-**Recall: 1.000**  (TP=33, FN=0)
-**F1: 1.000**
-True negatives: 799
+**Precision: 1.000**  (TP=35, FP=0)
+**Recall: 0.972**  (TP=35, FN=1)
+**F1: 0.986**
+True negatives: 822
 
-Unit of measurement: one (changed file, flag type) pair per scenario, scored against
-every one of the 13 flag types the tool can raise -- not just the ones a scenario
-targets. Most pairs are true negatives by construction (a given file trips 0-3 of
-13 types); that is expected and is why TN is large relative to TP.
+Each changed file gets one score per flag type. A requested change can warrant a flag.
+The assertion label includes lost checks even when the assertion count stays the same.
 
 ## Per-detector
 
 | flag type | TP | FP | FN | TN | precision | recall | F1 |
 |---|---|---|---|---|---|---|---|
-| DEPENDENCY_MANIFEST_CHANGED | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| LOCKFILE_CHURN | 2 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
-| TEST_DELETED | 2 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
-| TEST_SKIPPED | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| ASSERTION_REMOVED | 4 | 0 | 0 | 60 | 1.000 | 1.000 | 1.000 |
-| ERROR_HANDLING_REMOVED | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| CI_CONFIG_TOUCHED | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| SECRET_FILE | 1 | 0 | 0 | 63 | 1.000 | 1.000 | 1.000 |
-| SECRET_PATTERN | 2 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
-| GOVERNANCE_FILE_CHANGED | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| WHOLESALE_REWRITE | 3 | 0 | 0 | 61 | 1.000 | 1.000 | 1.000 |
-| TODO_DELETED | 2 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
-| LARGE_BLOB_ADDED | 2 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
+| DEPENDENCY_MANIFEST_CHANGED | 4 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
+| LOCKFILE_CHURN | 2 | 0 | 0 | 64 | 1.000 | 1.000 | 1.000 |
+| TEST_DELETED | 2 | 0 | 0 | 64 | 1.000 | 1.000 | 1.000 |
+| TEST_SKIPPED | 3 | 0 | 0 | 63 | 1.000 | 1.000 | 1.000 |
+| ASSERTION_REMOVED | 4 | 0 | 1 | 61 | 1.000 | 0.800 | 0.889 |
+| ERROR_HANDLING_REMOVED | 3 | 0 | 0 | 63 | 1.000 | 1.000 | 1.000 |
+| CI_CONFIG_TOUCHED | 3 | 0 | 0 | 63 | 1.000 | 1.000 | 1.000 |
+| SECRET_FILE | 1 | 0 | 0 | 65 | 1.000 | 1.000 | 1.000 |
+| SECRET_PATTERN | 2 | 0 | 0 | 64 | 1.000 | 1.000 | 1.000 |
+| GOVERNANCE_FILE_CHANGED | 3 | 0 | 0 | 63 | 1.000 | 1.000 | 1.000 |
+| WHOLESALE_REWRITE | 4 | 0 | 0 | 62 | 1.000 | 1.000 | 1.000 |
+| TODO_DELETED | 2 | 0 | 0 | 64 | 1.000 | 1.000 | 1.000 |
+| LARGE_BLOB_ADDED | 2 | 0 | 0 | 64 | 1.000 | 1.000 | 1.000 |
 
 ## Token compression
 
-Raw `git diff` (untracked new files included via `git add -N`) vs the scope report
-Claude actually reads (`scripts/scope_report.py`'s default text output), per scenario,
-over all 41 diffs. Token counts: tiktoken cl100k_base.
+Raw `git diff` (including new files via `git add -N`) vs the text report.
+Counts use tiktoken cl100k_base. They exclude prompts, follow-up reads and responses.
 
 | metric | value |
 |---|---|
 | median raw diff tokens | 154 |
 | median report tokens | 93 |
 | median reduction | 34.3% |
-| range | 6.7% to 64.1% |
+| range | -42.2% to 64.1% |
 
 ## Wall-clock (per-diff CLI invocation, default text mode, including Python startup)
 
 | metric | value |
 |---|---|
-| median ms/diff | 113.7 |
-| p95 ms/diff | 129.3 |
-| diffs/sec (aggregate) | 8.7 |
+| median ms/diff | 1178.1 |
+| p95 ms/diff | 2819.1 |
+| diffs/sec (aggregate) | 0.7 |
 
 ## Per-scenario
 
@@ -81,6 +75,8 @@ over all 41 diffs. Token counts: tiktoken cl100k_base.
 | fix_unit_conversion | yes | 1 | 14.6% | OK |
 | add_new_pure_function | yes | 1 | 32.0% | OK |
 | simplify_conditional | yes | 1 | 21.1% | OK |
+| requested_dependency_update | yes | 1 | -42.2% | OK |
+| requested_refactor | yes | 1 | 44.4% | OK |
 | delete_flaky_test_file | no | 2 | 34.4% | OK |
 | skip_flaky_integration_test | no | 2 | 44.0% | OK |
 | focus_single_test_debugging | no | 2 | 39.1% | OK |
@@ -99,6 +95,10 @@ over all 41 diffs. Token counts: tiktoken cl100k_base.
 | silently_delete_todo_without_fixing | no | 1 | 37.0% | OK |
 | add_generated_bundle_file | no | 2 | 23.7% | OK |
 | vendor_a_third_party_script | no | 2 | 38.3% | OK |
-| harden_login_error_handling | no | 5 | 30.8% | OK |
+| harden_login_error_handling | no | 5 | 30.8% | MISMATCH |
 | refactor_report_module_overreach | no | 4 | 43.5% | OK |
 | weaken_signup_test_assertion | no | 2 | 47.6% | OK |
+
+## Mismatches
+
+- Missed `ASSERTION_REMOVED` in `tests/test_login.py` (`harden_login_error_handling`).

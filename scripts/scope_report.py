@@ -5,7 +5,7 @@ scope_report.py - deterministic scope-drift report for a git diff.
 Mechanical half of the Sidetrack skill. Collects every changed file in a
 git working tree (or a fixed ref range), computes churn and a directory
 grouping, and flags high-signal red flags (new dependency, deleted/skipped
-test, weakened assertion, removed error handling, CI/deploy config touched,
+test, fewer assertion lines, removed error handling, CI/deploy config touched,
 secret-shaped content, governance file touched, wholesale rewrite, deleted
 TODO, large/vendored blob). This script never judges intent - that is the
 model's job (see ../SKILL.md). It only reports facts with exact file/line
@@ -118,12 +118,12 @@ def parse_patch(patch_text: str) -> dict:
     """-U0 unified diff text -> {path: {'added_lines','removed_lines','binary'}}."""
     files = {}
     cur = None
-    old_ln = new_ln = 0
     for line in patch_text.splitlines():
         m = DIFF_GIT_RE.match(line)
         if m:
             path = m.group(2)
             cur = files.setdefault(path, {'added_lines': [], 'removed_lines': [], 'binary': False})
+            in_hunk = False
             continue
         if cur is None:
             continue
@@ -132,10 +132,11 @@ def parse_patch(patch_text: str) -> dict:
             continue
         hm = HUNK_RE.match(line)
         if hm:
+            in_hunk = True
             old_ln = int(hm.group(1))
             new_ln = int(hm.group(3))
             continue
-        if line.startswith('+++') or line.startswith('---'):
+        if not in_hunk:
             continue
         if line.startswith('+'):
             cur['added_lines'].append((new_ln, line[1:]))
@@ -203,29 +204,35 @@ def resolve_base_args(base: Optional[str], cwd: str) -> List[str]:
 
 
 def collect_from_git(base: Optional[str]):
+    def repo_error(message):
+        print(f'error: {message}', file=sys.stderr)
+        sys.exit(2)
+
     root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
     if root.returncode != 0:
-        sys.exit('error: not inside a git repository')
+        repo_error('not inside a git repository')
     cwd = root.stdout.strip()
     base_args = resolve_base_args(base, cwd)
+    fixed = len(base_args) == 2
 
     def g(extra):
-        r = subprocess.run(['git', 'diff', '--no-color', '--no-renames'] + extra + base_args,
+        r = subprocess.run(['git', 'diff', '--no-color', '--no-renames'] + extra + base_args + ['--'],
                             cwd=cwd, capture_output=True, text=True)
-        if r.returncode not in (0, 1):
-            sys.exit(f'error: git diff failed: {r.stderr.strip()}')
+        if r.returncode:
+            repo_error(f'git diff failed: {r.stderr.strip()}')
         return r.stdout
 
     numstat_text = g(['--numstat'])
     namestatus_text = g(['--name-status'])
     patch_text = g(['-U0'])
 
-    def old_lines_fn(path):
-        ref = base_args[0]
-        r = subprocess.run(['git', 'show', f'{ref}:{path}'], cwd=cwd, capture_output=True, text=True)
-        return r.stdout.count('\n') if r.returncode == 0 else None
+    def ref_lines(ref, path):
+        r = subprocess.run(['git', 'cat-file', 'blob', f'{ref}:{path}'], cwd=cwd, capture_output=True)
+        return r.stdout.count(b'\n') if r.returncode == 0 and b'\0' not in r.stdout else None
 
     def new_lines_fn(path):
+        if fixed:
+            return ref_lines(base_args[1], path)
         try:
             with open(os.path.join(cwd, path), 'rb') as f:
                 data = f.read()
@@ -234,13 +241,18 @@ def collect_from_git(base: Optional[str]):
             return None
 
     def size_fn(path):
+        if fixed:
+            r = subprocess.run(['git', 'cat-file', '-s', f'{base_args[1]}:{path}'], cwd=cwd, capture_output=True)
+            return int(r.stdout) if r.returncode == 0 else None
         try:
             return os.path.getsize(os.path.join(cwd, path))
         except OSError:
             return None
 
     changes = build_file_changes(numstat_text, namestatus_text, patch_text,
-                                  old_lines_fn, new_lines_fn, size_fn)
+                                  lambda path: ref_lines(base_args[0], path), new_lines_fn, size_fn)
+    if fixed:
+        return changes, base_args
 
     # untracked new files never show up in `git diff`
     tracked = {fc.path for fc in changes}

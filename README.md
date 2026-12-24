@@ -9,33 +9,17 @@
 
 **When you ask a coding agent for one thing, it often does that thing plus four other things.**
 
-A Claude Code skill that diffs what an agent actually changed against what you asked for, and
-flags every out-of-scope edit before you accept the diff.
+Sidetrack is a Claude Code skill for checking a diff against your request.
+It lists changed files and flags edits worth inspecting. Claude reads the relevant
+changes and explains which ones fall outside the request.
 
-![scope detection](https://img.shields.io/badge/scope%20detection-1.000%20precision%20%26%20recall-brightgreen)
-![tokens](https://img.shields.io/badge/tokens-34%25%20median%20reduction-blue)
 ![python](https://img.shields.io/badge/python-stdlib%20only-blue)
-![tests](https://img.shields.io/badge/tests-14%2F14%20passing-brightgreen)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-8A2BE2)
 
-**Across a 41-scenario hand-labeled benchmark (20 diffs where the agent did exactly what was
-asked, 21 with real scope drift: a deleted test, a smuggled dependency, a stripped try/except,
-a hardcoded secret), sidetrack's detector layer scored 1.000 precision and 1.000 recall on every
-out-of-scope edit and mechanical red flag, with zero false alarms on the clean diffs, while
-cutting what a reviewer has to read by a median of 34.3% versus the raw diff (up to 64.1% on
-messier ones).**
-
-## The problem
-
-Ask a coding agent for one change and it often makes that change plus a few more: a new
-dependency slipped into `package.json`, an unrelated file rewritten "while I was in there," a
-failing test deleted instead of fixed, a CI file quietly edited. None of that is malicious, it
-is just what an agent does when nothing is checking scope. By the time you review the diff, the
-extra work is buried in it and easy to rubber-stamp along with the part you actually wanted.
-
-Sidetrack is not a linter and not a test suite. It is a scope check: given the request you made,
-does the diff match it, and if not, exactly where does it drift.
+A dependency update can be the whole task or an unrelated change. The script flags
+the manifest edit in either case. The [benchmark](#benchmarks) measures those flags.
+Claude's accuracy at judging scope is still unmeasured.
 
 ## How it works
 
@@ -43,10 +27,8 @@ does the diff match it, and if not, exactly where does it drift.
   every changed file, compute churn, group by directory, and run pattern-based detectors for
   known red flags. It never judges intent and never calls a model. Same diff in, same output
   out, every time.
-- **`SKILL.md`** does the judgment work: restating what you actually asked for as a scope
-  boundary, classifying each file against that boundary, and deciding accept / accept with
-  edits / reject and split. That judgment cannot be automated with regexes, so it stays with
-  the model, grounded in the script's facts rather than a re-read of the raw diff.
+- **`SKILL.md`** asks Claude to state the scope, inspect the relevant hunks, classify
+  every changed file and recommend whether to accept, edit or split the change.
 
 ### What it detects
 
@@ -66,60 +48,52 @@ about how bad this specific instance necessarily is.
 | `DEPENDENCY_MANIFEST_CHANGED` | medium | `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, or `Gemfile` changed. |
 | `LOCKFILE_CHURN` | medium | A lockfile changed (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Cargo.lock`, `Gemfile.lock`, `uv.lock`, `Pipfile.lock`, `composer.lock`). |
 | `GOVERNANCE_FILE_CHANGED` | medium | `.gitignore` or a `LICENSE*` file changed. |
-| `WHOLESALE_REWRITE` | medium | A modified file (at least 10 lines before the change) had added+removed lines cover 70% or more of its original size. |
+| `WHOLESALE_REWRITE` | medium | A modified file (at least 10 lines before the change) had added+removed lines cover 70% or more of the larger of its old and new line counts. |
 | `LARGE_BLOB_ADDED` | medium | A new file is binary, over 500KB, or lives under `node_modules/`, `vendor/`, `dist/`, or `build/`. |
 | `TODO_DELETED` | low | A `TODO`/`FIXME`/`XXX` marker was removed from a file without an equivalent marker added back. |
 
 ## Benchmarks
 
-`bench/corpus.py` is a hand-labeled, 41-scenario corpus of realistic agent-produced diffs, built
-the same way as this portfolio's other benchmarked tools (see `safedeps/bench/`): 20 clean
-scenarios where the agent did exactly what was asked (a one-line off-by-one fix, a docstring
-typo, a new test), and 21 scenarios with genuine scope drift modeled on real agent behavior (a
-test quietly skipped while fixing an unrelated bug, a dependency smuggled into `requirements.txt`,
-a whole module rewritten when one function needed a fix, a hardcoded key dropped into a new
-file). Every scenario carries a hand-verified ground-truth label: exactly which `(file,
-flag_type)` pairs `scope_report.py` should raise. `bench/run_bench.py` replays each scenario as a
-real temporary git repo and runs the real script against it, exactly as a user would. **No model
-calls** -- this benchmarks the deterministic detector layer only.
+`python3 bench/run_bench.py` replays each [synthetic scenario](bench/corpus.py) in a
+temporary Git repository. It scores each changed file against 13 flag types. The
+original labels were checked against the tool. There is no independent evaluation
+on real agent sessions.
 
-```
-$ python3 bench/run_bench.py
-precision=1.000 recall=1.000 f1=1.000 (tp=33 fp=0 fn=0 tn=799)
-all scenario labels matched actual output
+Across 43 diffs, the detectors found 35 of 36 labeled signals with no extra flags.
+Precision was 1.000, recall was 0.972 and F1 was 0.986. The report used 34.3%
+fewer tokens at the median. For the requested dependency update, the report was
+42.2% longer than the diff.
 
-wrote bench/results.md
-```
+The missed check is in `tests/test_login.py`. The test used to require status 200.
+Its replacement accepts any non-null response. The script counts assertion lines,
+so it misses this change. The benchmark counts it as a false negative. The runner
+writes both result files and exits 1 whenever a label differs from the output.
 
-**Precision: 1.000, Recall: 1.000, F1: 1.000** across all 13 flag types on this corpus (0 false
-positives, 0 false negatives, out of 33 true positives and 799 true negatives at the
-per-file-per-flag-type level). Every one of the 13 detectors scored a clean 1.000/1.000
-individually too; the full per-detector table is in
-[`bench/results.md`](bench/results.md#per-detector).
+The requested dependency update and weekday refactor are both in scope. Their
+manifest and rewrite flags are correct mechanical signals. A scope verdict that
+rejects either file would be a false positive.
 
-**Token compression** (the number that decides whether reading the report beats reading the
-diff): median raw `git diff` was 154 tokens, median scope report was 93 tokens, a **34.3%**
-median reduction, ranging **6.7% to 64.1%** depending on the diff (tiktoken `cl100k_base`; see
-[`bench/results.md`](bench/results.md#token-compression)).
+See the [measurements](bench/results.md) and [raw run](bench/results.jsonl).
+The run uses the optional `tiktoken` package in `bench/requirements.txt` for
+`cl100k_base` counts. Without it the runner labels its character-based estimates.
+Token counts compare diff text with report text. They exclude the instructions,
+follow-up reads and responses. Total review cost and accuracy remain unmeasured.
 
-**Honest caveat: this corpus understates the compression on real sessions.** Scenarios here are
-small (3-15 line, mostly single-file diffs) by design, because a bigger diff is harder to
-hand-verify a ground-truth label against. The report's overhead is close to fixed per file
-(one status/churn line, one directory-grouping line) while raw diff text scales with how many
-lines actually changed. On a genuinely large or multi-file agent session, the reduction should be
-larger than what is measured here, not smaller, but that is not a number this benchmark actually
-ran, so it is not claimed as one. Where compression helps least: a single one-line fix to a
-short file (the smallest scenario in this corpus reduces only 6.7%, because there is barely any
-diff to compress in the first place).
+### Comparing scope verdicts
 
-**Wall-clock**: median 117.0ms, p95 131.3ms per invocation (includes Python process startup),
-about 8.6 diffs/sec sustained on the machine this was run on (wall-clock varies run to run more
-than the other numbers here; re-run `bench/run_bench.py` for a fresh measurement). Full numbers in
-[`bench/results.md`](bench/results.md#wall-clock-per-diff-cli-invocation-default-text-mode-including-python-startup).
+Use the same Claude version and settings for two fresh sessions per scenario.
+Give both the request. In one, follow `SKILL.md` with the report and access to the
+diff for inspection. In the other, give only the raw diff and ask for the same
+per-file classifications. The raw run contains `request`, `report` and `diff`.
+Keep scenario names, labels and scores out of both sessions.
 
-Reproduce: `pip install -r bench/requirements.txt` (optional, `tiktoken` only, bench-only
-dependency; falls back to a labeled chars/4 estimate without it), then `python3
-bench/run_bench.py`.
+Save each set of verdicts as a JSON object keyed by scenario name, then exact path.
+For example, one entry is `{"fix_off_by_one": {"src/stats.py": "IN SCOPE"}}`.
+Include all scenarios and every changed file. Run
+`python3 bench/run_bench.py --scope skill.json raw.json` to score both sets against
+`out_of_scope`. A file with any unrelated edit counts as `OUT OF SCOPE`.
+`IN SCOPE` and `ADJACENT AND JUSTIFIED` both count as negatives. The scorer runs
+offline. No Claude verdicts have been collected for this benchmark.
 
 ## Install
 
@@ -154,69 +128,63 @@ python3 scripts/scope_report.py --json            # machine-readable
 **As a pre-commit hook or CI gate**, using the exit code:
 
 ```bash
-python3 /path/to/scope_report.py --fail-on high || exit 1
+python3 /path/to/scope_report.py --fail-on high
 ```
 
-Exit 0 means no flag at or above the chosen severity; exit 1 means at least one was found.
+Exit 0 means no flag reached the chosen severity. Exit 1 means at least one did.
+Exit 2 indicates a usage or repository error, such as an invalid ref.
 `--fail-on` accepts `low`, `medium`, or `high` (default `high`).
 
 Requires Python 3 only. No `pip install`, no network call, no API key.
 
 ## Worked example
 
-Given a repo where a coding agent was asked to harden `login()` against silently swallowed
-request errors, and instead deleted the error handling, weakened a test assertion, skipped
-another test, added a dependency, touched CI, and dropped a hardcoded key into a new file:
+The `harden_login_error_handling` scenario asks for `login()` to stop swallowing
+request errors. The saved run produced this report.
 
 ```
 Sidetrack scope report (base: HEAD)
-Files changed: 8  (+16 / -10)
+Files changed: 5  (+13 / -10)
 
 MODIFIED  .github/workflows/ci.yml                   (+0 / -4)
-MODIFIED  .gitignore                                 (+1 / -0)
-NEW       assets/bundle.min.js                       (+1 / -0)
 NEW       package-lock.json                          (+5 / -0)
 MODIFIED  requirements.txt                           (+1 / -0)
 MODIFIED  src/auth/login.py                          (+5 / -5)
-NEW       src/config/settings.py                     (+1 / -0)
 MODIFIED  tests/test_login.py                        (+2 / -1)
 
 By directory:
-  .                        3 files  (+7 / -0)
+  .                        2 files  (+6 / -0)
   .github/workflows        1 file  (+0 / -4)
-  assets                   1 file  (+1 / -0)
   src/auth                 1 file  (+5 / -5)
-  src/config               1 file  (+1 / -0)
   tests                    1 file  (+2 / -1)
 
-RED FLAGS (4 high, 5 medium, 1 low)
-  [HIGH  ] CI_CONFIG_TOUCHED          .github/workflows/ci.yml:3          CI/deploy config touched
-  [HIGH  ] ERROR_HANDLING_REMOVED     src/auth/login.py:5                 removed error handling: try:
-  [HIGH  ] SECRET_PATTERN             src/config/settings.py:1            line matches a secret-like pattern
-  [HIGH  ] TEST_SKIPPED               tests/test_login.py:9               added pytest.mark.skip: @pytest.mark.skip(reason="flaky in CI")
-  [MEDIUM] GOVERNANCE_FILE_CHANGED    .gitignore:2                        .gitignore changed
-  [MEDIUM] LARGE_BLOB_ADDED           assets/bundle.min.js                large/generated/vendored file added (600000 bytes)
-  [MEDIUM] LOCKFILE_CHURN             package-lock.json:1                 package-lock.json lockfile churned
-  [MEDIUM] DEPENDENCY_MANIFEST_CHANGED requirements.txt:2                 requirements.txt changed
-  [MEDIUM] WHOLESALE_REWRITE          src/auth/login.py                  10 lines churned of ~14 original (71%)
-  [LOW   ] TODO_DELETED               src/auth/login.py:13                marker removed without resolving
+RED FLAGS (3 high, 3 medium, 1 low)
+  [HIGH  ] CI_CONFIG_TOUCHED          .github/workflows/ci.yml:3                   CI/deploy config touched
+  [HIGH  ] ERROR_HANDLING_REMOVED     src/auth/login.py:5                          removed error handling: try:
+  [HIGH  ] TEST_SKIPPED               tests/test_login.py:9                        added pytest.mark.skip: @pytest.mark.skip(reason="flaky in CI")
+  [MEDIUM] LOCKFILE_CHURN             package-lock.json:1                          package-lock.json lockfile churned
+  [MEDIUM] DEPENDENCY_MANIFEST_CHANGED requirements.txt:2                           requirements.txt changed: likely a new or updated dependency
+  [MEDIUM] WHOLESALE_REWRITE          src/auth/login.py                            10 lines churned of ~14 original (71%)
+  [LOW   ] TODO_DELETED               src/auth/login.py:13                         marker removed without resolving: # TODO: handle expired tokens
 ```
 
-This is real output from `scripts/scope_report.py` (the same scenario also lives in
-`bench/corpus.py` as `harden_login_error_handling`). Claude then reads this report, classifies
-each file against the actual request, and lands on a verdict (in this case `REJECT AND SPLIT`,
-since none of the eight changed files match "harden error handling," and several actively invert
-it). The full worked classification and verdict format is in `SKILL.md`.
+**Example verdict**
+
+Reject and split. Removing the catch lets errors propagate.
+The same file also adds `logout()` and drops an unrelated TODO. Keep the error fix
+and split out those changes. The test file weakens the status check and skips
+another test. The CI edit, Flask dependency and lockfile are also outside the request.
+The weakened check is visible only in the diff.
 
 ## Reproduce the self-checks
 
 ```bash
 python3 scripts/scope_report.py --selftest
+python3 -m unittest discover -s tests -v
 ```
 
-Runs 14 named tests, each covering one detector in both directions (fires / does not fire) plus
-one integration check that the git-diff parser assigns correct line numbers, and prints
-PASS/FAIL per test with a final count. Exits non-zero on any failure.
+The first command runs the built-in checks. The second covers Git behavior,
+patch parsing and benchmark scoring. Both run without model calls or credentials.
 
 ## Limitations
 
@@ -231,17 +199,6 @@ PASS/FAIL per test with a final count. Exits non-zero on any failure.
   or `DEPENDENCY_MANIFEST_CHANGED` exactly like an unwanted one. The skill's job in `SKILL.md`
   is to read the flag against the actual request and decide, not to treat every flag as an
   automatic rejection.
-- **The benchmark's 1.000/1.000 is real but on a corpus I wrote and hand-verified against this
-  same tool.** It is not a blind, third-party-labeled dataset, and it is small (41 scenarios).
-  Treat it as evidence the detectors do what they are documented to do on realistic-shaped
-  diffs, not as a claim that nothing in the wild will slip through or false-positive. In plain
-  terms: the score measures detector consistency against scenarios I hand-labeled myself, not
-  measured performance on unseen, real-world diffs from someone else's sessions. A perfect score
-  on your own test set is weaker evidence than a perfect score on someone else's; weigh it
-  accordingly.
-- **Token compression is measured on deliberately small diffs** (median reduction 34.3%, low end
-  6.7%) -- see the Benchmarks caveat above for why real, larger sessions should compress more,
-  not less, and why that larger number is not claimed here without having run it.
 - **Rename detection is deliberately off** (`git diff --no-renames`). A file rename shows up as
   a delete of the old path plus an add of the new one. This is intentional: it is what makes
   "a test renamed away from a test-looking name" show up as `TEST_DELETED` on the old path,

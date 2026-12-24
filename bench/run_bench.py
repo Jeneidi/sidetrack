@@ -3,15 +3,15 @@
 score detector precision/recall/F1, per-detector breakdown, token compression
 (raw git diff vs the scope report), and wall-clock latency.
 
-No model calls -- this benchmarks the deterministic detector layer only. The
-judgment layer (SKILL.md: is this file actually in scope) is not scored here;
-that requires a live model and a human-written request, not a fixed corpus.
+The default run benchmarks mechanical flags. Use --scope to compare two
+sets of saved per-file verdicts. Neither mode makes model calls.
 
 Usage: python3 bench/run_bench.py
-Writes bench/results.md. tiktoken is used for token counts if installed
+Writes bench/results.md and bench/results.jsonl. tiktoken is used for token counts if installed
 (bench/requirements.txt); otherwise falls back to a chars/4 estimate and
 labels every number from that fallback "(estimated)".
 """
+import argparse
 import json
 import statistics
 import subprocess
@@ -45,9 +45,6 @@ def _token_counter():
         return (lambda text: max(1, len(text) // 4)), True
 
 
-COUNT_TOKENS, TOKENS_ESTIMATED = _token_counter()
-
-
 def _write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(content, tuple) and content[0] == "BINARY":
@@ -57,7 +54,7 @@ def _write(path, content):
 
 
 def _git(args, cwd):
-    return subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
+    return subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True, check=True)
 
 
 def build_repo(root, scenario):
@@ -85,6 +82,8 @@ def run_scenario(scenario):
         text_run = subprocess.run([sys.executable, str(SCRIPT)], cwd=root,
                                    capture_output=True, text=True)
         elapsed_ms = (time.perf_counter() - t0) * 1000
+        if text_run.returncode not in (0, 1) or not text_run.stdout:
+            raise RuntimeError(text_run.stderr)
         report_text = text_run.stdout
 
         json_run = subprocess.run([sys.executable, str(SCRIPT), "--json"], cwd=root,
@@ -102,7 +101,7 @@ def run_scenario(scenario):
 def score(scenario, data):
     actual = {(f["file"], f["type"]) for f in data["flags"]}
     expected = set(scenario["expected_flags"])
-    files = {f["path"] for f in data["files"]} | {p for p, t in expected}
+    files = set(scenario["after"]) | {f["path"] for f in data["files"]}
     rows = []
     for path in files:
         for ftype in ALL_FLAG_TYPES:
@@ -120,15 +119,36 @@ def score(scenario, data):
     return rows, actual, expected
 
 
+def score_scope(verdicts):
+    """Count out-of-scope files as positives. Require a verdict for every edit."""
+    if not isinstance(verdicts, dict) or set(verdicts) != {s["name"] for s in CORPUS}:
+        raise ValueError("expected exactly one entry per scenario")
+    tp = fp = fn = tn = 0
+    for scenario in CORPUS:
+        name = scenario["name"]
+        labels = verdicts[name]
+        if not isinstance(labels, dict) or set(labels) != set(scenario["after"]):
+            raise ValueError(f"{name}: verdict paths must match the changed files")
+        if any(v not in ("IN SCOPE", "ADJACENT AND JUSTIFIED", "OUT OF SCOPE") for v in labels.values()):
+            raise ValueError(f"{name}: unknown verdict")
+        expected = set(scenario["out_of_scope"])
+        actual = {path for path, label in labels.items() if label == "OUT OF SCOPE"}
+        tp += len(actual & expected)
+        fp += len(actual - expected)
+        fn += len(expected - actual)
+        tn += len(set(labels) - actual - expected)
+    return tp, fp, fn, tn
+
+
 def prf1(tp, fp, fn):
     precision = tp / (tp + fp) if (tp + fp) else float("nan")
     recall = tp / (tp + fn) if (tp + fn) else float("nan")
-    f1 = (2 * precision * recall / (precision + recall)
-          if (tp + fp) and (tp + fn) and (precision + recall) else float("nan"))
+    f1 = 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else float("nan")
     return precision, recall, f1
 
 
 def run():
+    count_tokens, estimated = _token_counter()
     all_rows = []
     per_scenario = []
     latencies_ms = []
@@ -142,8 +162,8 @@ def run():
         all_rows.extend(rows)
         latencies_ms.append(elapsed_ms)
 
-        raw_tok = COUNT_TOKENS(raw_diff)
-        report_tok = COUNT_TOKENS(report_text)
+        raw_tok = count_tokens(raw_diff)
+        report_tok = count_tokens(report_text)
         raw_tokens_list.append(raw_tok)
         report_tokens_list.append(report_tok)
         reduction = (1 - report_tok / raw_tok) * 100 if raw_tok else 0.0
@@ -154,6 +174,7 @@ def run():
             "n_files": len(data["files"]), "expected": sorted(expected), "actual": sorted(actual),
             "match": expected == actual, "raw_tokens": raw_tok, "report_tokens": report_tok,
             "reduction_pct": reduction, "ms": elapsed_ms,
+            "estimated": estimated, "request": scenario["request"], "diff": raw_diff, "report": report_text,
         })
 
     tp = sum(1 for r in all_rows if r["outcome"] == "TP")
@@ -200,28 +221,23 @@ def render_markdown(stats):
     med_reduction = statistics.median(stats["reduction_pcts"])
     min_reduction = min(stats["reduction_pcts"])
     max_reduction = max(stats["reduction_pcts"])
-    token_label = "estimated (chars/4, tiktoken unavailable)" if TOKENS_ESTIMATED else "tiktoken cl100k_base"
+    token_label = "estimated (chars/4)" if stats["per_scenario"][0]["estimated"] else "tiktoken cl100k_base"
 
     lines = [
         "# sidetrack benchmark results",
         "",
-        f"Deterministic benchmark: runs `scripts/scope_report.py` over a {n}-scenario",
-        f"hand-labeled corpus (`bench/corpus.py`) -- {n_clean} clean (the agent did exactly",
-        f"what was asked) and {n_dirty} with genuine out-of-scope edits -- and scores every",
-        "(file, flag-type) pair the script could raise against hand labels. No model calls --",
-        "this benchmarks the mechanical detector layer only (`scripts/scope_report.py`); the",
-        "judgment layer (`SKILL.md`, classifying files as in/out of scope) needs a live model",
-        "and a real request, so it is not scored here.",
+        f"Mechanical flags on {n} synthetic diffs from `bench/corpus.py`. All edits were requested",
+        f"in {n_clean} cases. The other {n_dirty} include scope drift. The original labels were",
+        "checked against the tool. This run did not measure Claude's scope judgments.",
+        "See [raw results](results.jsonl) for each diff, report and measurement.",
         "",
         f"**Precision: {fmt(stats['precision'])}**  (TP={stats['tp']}, FP={stats['fp']})",
         f"**Recall: {fmt(stats['recall'])}**  (TP={stats['tp']}, FN={stats['fn']})",
         f"**F1: {fmt(stats['f1'])}**",
         f"True negatives: {stats['tn']}",
         "",
-        "Unit of measurement: one (changed file, flag type) pair per scenario, scored against",
-        "every one of the 13 flag types the tool can raise -- not just the ones a scenario",
-        "targets. Most pairs are true negatives by construction (a given file trips 0-3 of",
-        "13 types); that is expected and is why TN is large relative to TP.",
+        "Each changed file gets one score per flag type. A requested change can warrant a flag.",
+        "The assertion label includes lost checks even when the assertion count stays the same.",
         "",
         "## Per-detector",
         "",
@@ -238,9 +254,8 @@ def render_markdown(stats):
         "",
         "## Token compression",
         "",
-        f"Raw `git diff` (untracked new files included via `git add -N`) vs the scope report",
-        f"Claude actually reads (`scripts/scope_report.py`'s default text output), per scenario,",
-        f"over all {n} diffs. Token counts: {token_label}.",
+        f"Raw `git diff` (including new files via `git add -N`) vs the text report.",
+        f"Counts use {token_label}. They exclude prompts, follow-up reads and responses.",
         "",
         "| metric | value |",
         "|---|---|",
@@ -269,14 +284,30 @@ def render_markdown(stats):
         )
     mismatches = [s for s in stats["per_scenario"] if not s["match"]]
     if mismatches:
-        lines += ["", "## Mismatches (expected vs actual flags)", ""]
+        lines += ["", "## Mismatches", ""]
         for s in mismatches:
-            lines.append(f"- **{s['name']}**: expected {s['expected']}, actual {s['actual']}")
+            for label, left, right in [("Missed", "expected", "actual"), ("Unexpected", "actual", "expected")]:
+                for path, flag in s[left]:
+                    if (path, flag) not in s[right]:
+                        lines.append(f"- {label} `{flag}` in `{path}` (`{s['name']}`).")
     lines.append("")
     return "\n".join(lines)
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scope", nargs=2, type=Path, metavar=("SKILL_JSON", "RAW_JSON"))
+    args = parser.parse_args()
+    if args.scope:
+        for arm, path in zip(("skill", "raw"), args.scope):
+            try:
+                tp, fp, fn, tn = score_scope(json.loads(path.read_text()))
+            except (ValueError, OSError) as e:
+                parser.error(f"{path}: {e}")
+            p, r, f1 = prf1(tp, fp, fn)
+            print(f"{arm} precision={fmt(p)} recall={fmt(r)} f1={fmt(f1)} (tp={tp} fp={fp} fn={fn} tn={tn})")
+        return 0
+
     stats = run()
     print(f"precision={fmt(stats['precision'])} recall={fmt(stats['recall'])} f1={fmt(stats['f1'])} "
           f"(tp={stats['tp']} fp={stats['fp']} fn={stats['fn']} tn={stats['tn']})")
@@ -289,6 +320,7 @@ def main():
         print("all scenario labels matched actual output")
 
     out = BENCH_DIR / "results.md"
+    out.with_suffix(".jsonl").write_text("".join(json.dumps(s) + "\n" for s in stats["per_scenario"]))
     out.write_text(render_markdown(stats))
     print(f"\nwrote {out}")
     return 1 if mismatches else 0

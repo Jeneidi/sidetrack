@@ -2,7 +2,7 @@
   "name": "sidetrack",
   "displayName": "sidetrack",
   "version": "0.1.0",
-  "description": "Diffs what a coding agent actually changed against what you asked for, and flags every out-of-scope edit before you accept it.",
+  "description": "Diffs what a coding agent actually changed against what you asked for, and flags possible out-of-scope edits before you accept it.",
   "author": {
     "name": "Mohammad Jeneidi"
   },

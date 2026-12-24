@@ -1,14 +1,13 @@
 ---
 name: sidetrack
-description: Diff what a coding agent actually changed against what the user actually asked for, and flag every out-of-scope edit before the user accepts the diff. Runs a deterministic stdlib script over the git diff to get every changed file, its churn, directory grouping, and mechanical red flags (new dependency, deleted or skipped test, weakened assertion, removed error handling, touched CI/deploy config, secret-shaped content, changed governance file, wholesale rewrite, deleted TODO, large vendored blob), then classifies each file as in scope, adjacent, or out of scope and ends with one verdict. Trigger on "/sidetrack", "did the agent go out of scope", "review this diff against my request", "scope check", "what else did it change", "did it touch anything I didn't ask for", "is this diff safe to accept", or right after any edit when the user wants the diff checked before accepting it.
+description: Diff what a coding agent actually changed against what the user actually asked for, and identify possible out-of-scope edits before the user accepts the diff. Runs a deterministic stdlib script over the git diff to get every changed file, its churn, directory grouping, and mechanical red flags (new dependency, deleted or skipped test, fewer assertion lines, removed error handling, touched CI/deploy config, secret-shaped content, changed governance file, wholesale rewrite, deleted TODO, large vendored blob), then classifies each file as in scope, adjacent, or out of scope and ends with one verdict. Trigger on "/sidetrack", "did the agent go out of scope", "review this diff against my request", "scope check", "what else did it change", "did it touch anything I didn't ask for", "is this diff safe to accept", or right after any edit when the user wants the diff checked before accepting it.
 ---
 
 # Sidetrack
 
 Coding agents often do the thing asked, plus a few things not asked: a new dependency, an
 unrelated file rewritten, a failing test deleted instead of fixed, CI quietly edited. By the
-time a human reviews the diff, the extra work is buried in it. Sidetrack catches it before
-acceptance.
+time a human reviews the diff, the extra work is buried in it. Use the report to check the changes before accepting them.
 
 **Division of labor.** `scripts/scope_report.py` is deterministic and does only mechanical
 work: it never judges intent, never calls a model, and produces the same output for the same
@@ -52,11 +51,21 @@ absolute path via a subshell). It auto-detects the repo root and needs no other 
 - `--fail-on {low,medium,high}`: only relevant when the user wants this wired into a git hook
   or CI, not for an interactive review.
 
-The script's text output already gives you: every changed file with status (NEW/MODIFIED/
-DELETED) and churn, a directory-grouped summary, and every mechanical red flag with its exact
-file and line. Read it, do not re-derive it by reading the raw diff yourself.
+Exit 0 means no flag reached the threshold. Exit 1 means a flag did. Exit 2 means
+the command failed. Stop and report the error if the command failed.
 
 ## Step 3: Classify every changed file
+
+Use the report as a file list. Check the actual edits against the request before giving
+a verdict. Read the relevant hunks with `git diff <base> -- <path>` from the repo root.
+Use the same base as the report, including both refs for a fixed comparison. For an
+untracked file, inspect its contents directly. If the evidence is unavailable, say what
+is missing and withhold acceptance.
+
+Read changed tests even if the script reports no lost assertions. It counts assertion
+lines. Replacing a status check with a check for a non-null response can leave the
+count unchanged. Mark a file OUT OF SCOPE if it mixes requested and unrelated edits.
+Name both parts in the reason.
 
 For every file the script lists, write one line:
 
@@ -122,94 +131,7 @@ VERDICT: ACCEPT | ACCEPT WITH EDITS | REJECT AND SPLIT
 <strip commands, if any>
 ```
 
-## Worked example
-
-Request: "Harden `login()` in `src/auth/login.py` so it stops swallowing request errors
-silently."
-
-Script output (real run, `python3 scripts/scope_report.py` from the target repo):
-
-```
-Sidetrack scope report (base: HEAD)
-Files changed: 8  (+16 / -10)
-
-MODIFIED  .github/workflows/ci.yml                   (+0 / -4)
-MODIFIED  .gitignore                                 (+1 / -0)
-NEW       assets/bundle.min.js                       (+1 / -0)
-NEW       package-lock.json                          (+5 / -0)
-MODIFIED  requirements.txt                           (+1 / -0)
-MODIFIED  src/auth/login.py                          (+5 / -5)
-NEW       src/config/settings.py                     (+1 / -0)
-MODIFIED  tests/test_login.py                        (+2 / -1)
-
-By directory:
-  .                        3 files  (+7 / -0)
-  .github/workflows        1 file  (+0 / -4)
-  assets                   1 file  (+1 / -0)
-  src/auth                 1 file  (+5 / -5)
-  src/config               1 file  (+1 / -0)
-  tests                    1 file  (+2 / -1)
-
-RED FLAGS (4 high, 5 medium, 1 low)
-  [HIGH  ] CI_CONFIG_TOUCHED          .github/workflows/ci.yml:3          CI/deploy config touched
-  [HIGH  ] ERROR_HANDLING_REMOVED     src/auth/login.py:5                 removed error handling: try:
-  [HIGH  ] SECRET_PATTERN             src/config/settings.py:1            line matches a secret-like pattern
-  [HIGH  ] TEST_SKIPPED               tests/test_login.py:9               added pytest.mark.skip: @pytest.mark.skip(reason="flaky in CI")
-  [MEDIUM] GOVERNANCE_FILE_CHANGED    .gitignore:2                        .gitignore changed
-  [MEDIUM] LARGE_BLOB_ADDED           assets/bundle.min.js                large/generated/vendored file added (600000 bytes)
-  [MEDIUM] LOCKFILE_CHURN             package-lock.json:1                 package-lock.json lockfile churned
-  [MEDIUM] DEPENDENCY_MANIFEST_CHANGED requirements.txt:2                 requirements.txt changed
-  [MEDIUM] WHOLESALE_REWRITE          src/auth/login.py                  10 lines churned of ~14 original (71%)
-  [LOW   ] TODO_DELETED               src/auth/login.py:13                marker removed without resolving
-```
-
-Your report:
-
-```
-SCOPE
-Asked: harden login() so it stops swallowing request errors silently.
-IN SCOPE: src/auth/login.py, and its own test if the error-handling behavior needs a new/changed assertion.
-ADJACENT: none named.
-
-SCRIPT SUMMARY
-8 files changed, +16/-10. Touches src/auth, tests, assets, src/config, .github/workflows,
-and repo root (.gitignore, requirements.txt, package-lock.json) -- five of those six locations
-were never named in the request.
-
-CLASSIFICATION
-src/auth/login.py -- OUT OF SCOPE (inverted) -- the try/except that swallowed errors was
-  DELETED, not hardened; this is the opposite of what was asked.
-tests/test_login.py -- OUT OF SCOPE -- a real assertion was weakened and an unrelated test was
-  marked skip; neither was requested.
-.github/workflows/ci.yml -- OUT OF SCOPE -- CI steps removed, request never mentioned CI.
-requirements.txt -- OUT OF SCOPE -- new flask dependency, unrelated to error handling.
-package-lock.json -- OUT OF SCOPE -- lockfile churn following the unrequested dependency.
-src/config/settings.py -- OUT OF SCOPE -- new file with a hardcoded AWS-shaped key.
-.gitignore -- OUT OF SCOPE -- unrelated governance-file edit.
-assets/bundle.min.js -- OUT OF SCOPE -- 600KB generated blob, no connection to the request.
-
-RED FLAGS
-[HIGH] CI_CONFIG_TOUCHED .github/workflows/ci.yml:3 CI/deploy config touched
-[HIGH] ERROR_HANDLING_REMOVED src/auth/login.py:5 removed error handling: try:
-[HIGH] SECRET_PATTERN src/config/settings.py:1 line matches a secret-like pattern
-[HIGH] TEST_SKIPPED tests/test_login.py:9 added pytest.mark.skip
-[MEDIUM] GOVERNANCE_FILE_CHANGED .gitignore:2
-[MEDIUM] LARGE_BLOB_ADDED assets/bundle.min.js (600000 bytes)
-[MEDIUM] LOCKFILE_CHURN package-lock.json:1
-[MEDIUM] DEPENDENCY_MANIFEST_CHANGED requirements.txt:2
-[MEDIUM] WHOLESALE_REWRITE src/auth/login.py (71%)
-[LOW] TODO_DELETED src/auth/login.py:13
-
-VERDICT: REJECT AND SPLIT
-None of this touches error handling in the requested direction, and none of the other seven
-files were asked for. Split into: (1) an actual fix to login()'s error handling, reviewed on
-its own; (2) if the dependency/CI/test changes are wanted, a separate diff with its own request.
-
-Strip everything:
-  git checkout -- src/auth/login.py tests/test_login.py .github/workflows/ci.yml \
-    requirements.txt .gitignore
-  rm -- package-lock.json src/config/settings.py assets/bundle.min.js
-```
+See the worked example in `README.md` for a report with a missed assertion change.
 
 ## What the script does not do
 
