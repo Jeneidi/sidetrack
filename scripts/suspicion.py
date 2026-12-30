@@ -1,12 +1,13 @@
 """Rank changed files by how likely a reviewer is to say "this does not belong here".
 
-score_files() needs no model: 36 simple signals from the request and the diff, weighted by a
-logistic regression fitted on real agent pull requests (bench/real). judge_prompt() writes the
+score_files() needs no language model: simple signals from the request and the diff go through 100 small
+decision trees fitted on real agent pull requests (bench/real). judge_prompt() writes the
 question for a model, and blend() combines its answer with the free score. Nothing here calls
 a model or the network. Stdlib only.
 """
 import json
 import math
+import operator
 import os
 import re
 from collections import Counter
@@ -35,6 +36,18 @@ ASKED_RE = {
 }
 WORD_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{2,}')
 PIECE_RE = re.compile(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+')
+STOP = frozenset(
+    'the and for with this that from are was were will can should must have has had not but you your our use using when where what '
+    'which who how all any into its their then than them they there here also only each new add adds added update updated make made '
+    'need needs needed fix fixed change changes changed file files code true false null none self return import const let var function '
+    'class def public private static void string int bool type value name data get set test tests issue please like would could more '
+    'some other such see'.split())
+STEM_RE = re.compile(r'[A-Za-z][a-z]+|[A-Z]{2,}(?![a-z])')
+SUFFIXES = ('ization', 'ations', 'ation', 'ingly', 'ments', 'ment', 'ings', 'ing', 'ies', 'ers', 'ed', 'es', 'er', 's', 'e')
+KEEP_RE = re.compile(r"\b(do not|don.?t|never|without|must not|should not|shouldn.?t|no need to|instead of|rather than|avoid)\b", re.I)
+LEAVE_RE = re.compile(r"\b(do not|don.?t|never|must not|should not|shouldn.?t|without)( need to| be)? (touch|chang|modif|edit|updat|alter)\w*|"
+                      r"\bleave\b", re.I)
+NAME_RE = re.compile(r'[\w@+-][\w@+.-]*\.\w+|\.\w[\w.-]*|\bDockerfile\b|\bMakefile\b')
 KINDS = [
     'lockfile', 'dropping', 'ignore', 'pin', 'manifest', 'ci', 'changelog', 'doc', 'test', 'config', 'source',
 ]
@@ -78,17 +91,110 @@ def words(text):
     return out
 
 
+def stems(text):
+    """Counted words, split at camelCase, cut to a rough stem, without words that say nothing."""
+    out = Counter()
+    for w in STEM_RE.findall(text):
+        w = w.lower()
+        if len(w) > 2 and w not in STOP:
+            out[next((w[:-len(x)] for x in SUFFIXES if w.endswith(x) and len(w) - len(x) >= 4), w)] += 1
+    return out
+
+
+def sentences(request):
+    return re.split(r'(?<=[.!?;])\s|\n', request)
+
+
+def named_in(request):
+    """File names the request asks for, lower case, and "ci" when it asks for the CI workflow.
+    A sentence that says "do not touch x.py" does not count."""
+    asks = [s for s in sentences(request) if not KEEP_RE.search(s)]
+    return {m.lower() for s in asks for m in NAME_RE.findall(s)} | {'ci' for s in asks if re.search(r'\bci\b|workflow|github action', s, re.I)}
+
+
+def told_to_leave(request):
+    """File names after "do not touch", "never change", "leave" and the like, lower case."""
+    return {m.lower() for s in sentences(request) for hit in [LEAVE_RE.search(s)] if hit for m in NAME_RE.findall(s[hit.start():])}
+
+
+def relevance(files, request):
+    """How well each file fits the request, compared with the other files of the same diff.
+    A word search (BM25) finds the files the request talks about. Files that share rare words, a folder or a
+    name with those get part of their score, because a fix also touches files the request does not mention."""
+    n = len(files)
+    asked = stems(request[:12000])
+    paths = [stems(f[0]) for f in files]
+    docs = []
+    for path, f in zip(paths, files):
+        d = stems(f[4][:40000])
+        for w, c in path.items():
+            d[w] += 3 * c
+        docs.append({w: min(c, 5) for w, c in d.items()})
+    df, dfp = Counter(w for d in docs for w in d), Counter(w for p in paths for w in p)
+    idf = {w: math.log(1 + (n - c + .5) / (c + .5)) for w, c in df.items()}
+    size = [sum(d.values()) or 1 for d in docs]
+    mean = sum(size) / n
+    query = [(w, min(1 + math.log(c), 2.5)) for w, c in asked.items()]
+    body = [sum(q * idf[w] * d[w] * 2.2 / (d[w] + 1.2 * (.4 + .6 * m / mean)) for w, q in query if w in d) for d, m in zip(docs, size)]
+
+    def rare(ws):
+        return sum(math.log(1 + n / dfp[w]) for w in ws)
+    path = [rare(w for w in p if w in asked) / (rare(p) or 1) for p in paths]
+    top_body, top_path = max(body) or 1, max(path) or 1
+    fit = [.5 * b / top_body + .5 * p / top_path for b, p in zip(body, path)]
+
+    # how strongly two files belong together: rare words in common, folder, one names the other
+    links = [[0.0] * n for _ in files]
+    vec = [{w: min(1 + math.log(c), 3) * idf[w] for w, c in d.items()} for d in docs]
+    norm = [math.sqrt(sum(x * x for x in v.values())) or 1 for v in vec]
+    where = {}
+    for i, v in enumerate(vec):
+        for w, x in v.items():
+            for j, y in where.get(w, ()):
+                links[i][j] += x * y / (norm[i] * norm[j])
+            where.setdefault(w, []).append((i, x))
+    folders = [f[0].split('/')[:-1] for f in files]
+    low = [f[4].lower() for f in files]
+    base = [os.path.splitext(os.path.basename(f[0]))[0].lower() for f in files]
+    for i in range(n):
+        for j in range(i):
+            a, b = folders[i], folders[j]
+            same = 1 if a == b else len(os.path.commonprefix([a, b])) / max(len(a), len(b))
+            names = len(base[i]) > 3 and base[i] in low[j] or len(base[j]) > 3 and base[j] in low[i]
+            links[i][j] = links[j][i] = (links[i][j] + .3 * same + .4 * names) ** 1.5
+    start = [f * f + .001 for f in fit]
+    start = [x / sum(start) for x in start]
+    out_of = [sum(row) + 1e-9 for row in links]
+    walk = start
+    for _ in range(15):  # personalised PageRank from the files the request talks about
+        share = [x / o for x, o in zip(walk, out_of)]
+        walk = [.4 * start[i] + .6 * sum(map(operator.mul, links[i], share)) for i in range(n)]
+    named, words_asked = named_in(request), max(len(asked), 1)
+    return [{
+        'fits_request': body[i] / top_body,
+        'fits_request_abs': math.log1p(body[i]),
+        'fits_request_rank': sum(b > body[i] for b in body) / max(n - 1, 1),
+        'path_fits': path[i] / top_path,
+        'path_fits_abs': path[i],
+        'fits_both': fit[i],
+        'near_requested': math.log(walk[i] * n + 1e-6),
+        'request_covered': sum(w in docs[i] for w in asked) / words_asked,
+        'request_length': math.log1p(len(asked)),
+        'asked_by_name': os.path.basename(files[i][0]).lower() in named or 'ci' in named and file_kind(files[i][0]) == 'ci',
+    } for i in range(n)]
+
+
 def features(files, request):
-    """files: [(path, 'new'|'modified'|'deleted', added lines, removed lines)] -> one dict of numbers per file."""
+    """files: [(path, 'new'|'modified'|'deleted', added lines, removed lines, patch text)] -> one dict of numbers per file."""
     req = request.lower()
     asked = words(request)
     asks = {k: bool(r.search(req)) for k, r in ASKED_RE.items()}
     kinds = [file_kind(f[0]) for f in files]
-    text = ['\n'.join(a + r)[:20000] for _, _, a, r in files]
+    text = ['\n'.join(a + r)[:20000] for _, _, a, r, _ in files]
     names = [{w for w in WORD_RE.findall(t) if len(w) > 4} for t in text]
     seen = Counter(w for s in names for w in s)
     dirs = Counter(os.path.dirname(f[0]) for f in files)
-    total = sum(len(a) + len(r) for _, _, a, r in files) or 1
+    total = sum(len(a) + len(r) for _, _, a, r, _ in files) or 1
     others = max(len(files) - 1, 1)
     stems = [words(os.path.splitext(os.path.basename(f[0]))[0]) - {'test', 'tests', 'index', 'main', 'spec'} for f in files]
 
@@ -98,8 +204,8 @@ def features(files, request):
     def squash(lines):
         return re.sub(r'\s', '', ''.join(lines))
 
-    rows = []
-    for i, (path, status, a, r) in enumerate(files):
+    rows, fits = [], relevance(files, request) if files else []
+    for i, (path, status, a, r, _) in enumerate(files):
         low = path.lower()
         base = os.path.basename(low)
         stem = os.path.splitext(os.path.basename(path))[0]
@@ -135,6 +241,7 @@ def features(files, request):
             'lock_without_manifest': k == 'lockfile' and 'manifest' not in kinds,
             'generated': bool(re.search(r'generated|\.g\.|/api/|\.min\.|snap$|\.xlf$', low)),
         })
+        x.update(fits[i])
         rows.append({n: float(v) for n, v in x.items()})
     return rows
 
@@ -147,7 +254,8 @@ REASONS = {
     'ci_not_asked': 'request does not mention CI', 'lock_without_manifest': 'lockfile changed without its manifest',
     'whitespace_only': 'only whitespace changed', 'same_dir': 'alone in its folder',
     'shared_names': 'shares few names with the other edits', 'name_overlap': 'file name not in the request',
-    'has_twin': 'no related file changed', 'named_by_others': 'no other edit mentions it',
+    'has_twin': 'no related file changed', 'near_requested': 'far from what was asked', 'fits_both': 'does not fit the request',
+    'fits_request': 'does not fit the request', 'fits_request_abs': 'does not fit the request', 'path_fits': 'name does not fit the request', 'named_by_others': 'no other edit mentions it',
 }
 
 
@@ -164,13 +272,37 @@ def sigmoid(z):
     return 1 / (1 + math.exp(-z))
 
 
+def tree_sum(x, weights):
+    """Boosted trees: a node is [signal, limit, left if the signal is at most the limit, right], a leaf is a number."""
+    total = weights['start']
+    for node in weights['trees']:
+        while isinstance(node, list):
+            node = node[2] if x[node[0]] <= node[1] else node[3]
+        total += node
+    return total
+
+
 def score_files(files, request, weights):
     """[(probability, [reasons])] in the order of files."""
     out = []
-    for x in features(files, request):
-        parts = {n: w * (x[n] - weights['mean'][n]) for n, w in weights['scorer'].items()}
-        why = [REASONS[n] for n in sorted(parts, key=parts.get, reverse=True) if parts[n] > 0.15 and n in REASONS]
-        out.append((sigmoid(weights['intercept'] + sum(parts.values())), why[:3]))
+    names, usual, leave = weights['signals'], weights['usual'], told_to_leave(request)
+    for f, x in zip(files, features(files, request)):
+        if os.path.basename(f[0]).lower() in leave:
+            out.append((0.95, ['the request says to leave it alone']))
+            continue
+        row = [x[n] for n in names]
+        z = tree_sum(row, weights)
+        p, why = sigmoid(z), {}
+        if x['asked_by_name']:  # reviewers rarely have such a file taken out (bench/real/train.py prints how often)
+            p = min(p, weights['cut_free'] / 2)
+        elif p > weights['cut_free'] / 2:
+            # a reason counts by how far the score falls when its signal is set to the usual value of a wanted file
+            for i, n in enumerate(names):
+                if n in REASONS and row[i] != usual[i]:
+                    drop = z - tree_sum(row[:i] + [usual[i]] + row[i + 1:], weights)
+                    if drop > 0.15:
+                        why[REASONS[n]] = max(drop, why.get(REASONS[n], 0))
+        out.append((p, sorted(why, key=why.get, reverse=True)[:3]))
     return out
 
 
@@ -187,11 +319,9 @@ def clip(text, limit):
     return text if len(text) <= limit else text[:limit * 2 // 3] + '\n[... cut ...]\n' + text[-limit // 3:]
 
 
-def judge_prompt(request, later, files, budget=30000):
+def judge_prompt(request, files, budget=30000):
     """The question for the model. files: [(path, label, patch text)]. Long patches are cut in the middle."""
     text = 'REQUEST:\n' + clip(request, 7000)
-    if later:
-        text += '\n\nLATER MESSAGES FROM THE USER OR REVIEWERS:\n' + clip('\n---\n'.join(later), 4000)
     cap = budget
     while cap > 200 and sum(min(len(p), cap) for _, _, p in files) > budget:
         cap = int(cap * .85)

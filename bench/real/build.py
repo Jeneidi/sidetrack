@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Build the real pull request sets from the public AIDev dataset and the GitHub API.
+"""Build the four older sets from the public AIDev dataset and the GitHub API. All four are fitting data now.
 
-    python3 bench/real/build.py dev      # repositories the method was fitted and tuned on
-    python3 bench/real/build.py extra    # more cases from the dev repositories, only to fit the free score
-    python3 bench/real/build.py final    # first test: repositories held out until the method was frozen
-    python3 bench/real/build.py second   # second test: held-out repositories no other set has used
+    python3 bench/real/build.py dev      # repositories the first version was fitted and tuned on
+    python3 bench/real/build.py extra    # more cases from the dev repositories
+    python3 bench/real/build.py final    # was the first test, see PLAN.md
+    python3 bench/real/build.py second   # was the second test, see PLAN.md
+
+build2.py makes the current tests.
 
 A case is a merged pull request opened by a coding agent, cut at the commit where a human
 first asked to take an edit out. A file is labelled
@@ -28,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from data import without_footer  # noqa: E402
 from model import WORK, ask, first_json  # noqa: E402
 
 REVISION = '3fccb4d798f135825573f035c18aa7ab3241262a'
@@ -107,7 +110,7 @@ def request_of(body, created, issues):
         text = re.sub(r'</?details>|<summary>.*?</summary>', '', m.group(1), flags=re.S)
         text = '\n'.join(l[2:] if l.startswith('> ') else l.lstrip('>') for l in text.split('\n')).strip()
         if len(text) > 15:
-            return text, 'prompt'
+            return without_footer(text), 'prompt'
     found = {}
     for title, text, at in sorted(issues, key=lambda i: i[2]):
         if at < created:
@@ -217,8 +220,6 @@ def build(split):
         if any(complaint.search(b or '') for ts, b in talk if k == 'ctrl' or ts < r['t']):
             why[f'{k}: complaint elsewhere in the thread'] += 1
             continue
-        r['later'] = [b for _, b in sorted([(ts, b) for ts, b in talk if ts < r['t']]
-                                           + [(c['created_at'], c['body']) for c in lines if c['created_at'] < r['t']])]
         r['snap'], r['merged'] = d['snap'], set(d['final'])
         names = {f['filename'] for f in d['snap']}
         r['complaints'] = [c for c in lines if complaint.search(c['body'] or '')]
@@ -243,7 +244,7 @@ def build(split):
             continue
         out.append({'id': f"{r['repo']}#{r['num']}", 'repo': r['repo'], 'kind': r['kind'], 'agent': r['agent'], 'sha': r['sha'],
                     'title': r['title'], 'opened': r['created_at'], 'request': r['request'], 'source': r['source'],
-                    'later': r['later'], 'files': files})
+                    'files': files})
     cases = [p for p in out if p['kind'] == 'case']
     out = cases + [p for p in out if p['kind'] == 'ctrl'][:len(cases)]
     (WORK / f'{split}.json').write_text(json.dumps(out))

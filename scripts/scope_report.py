@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -89,6 +90,11 @@ SECRET_CONTENT_RE = re.compile(
     r'(api[_-]?key|secret|password|token)\s*[:=]\s*[\'"][A-Za-z0-9_\-/+]{12,}[\'"]',
     re.IGNORECASE,
 )
+
+# Never sent to a model by --prompt, on top of the two patterns above.
+PRIVATE_FILENAME_RE = re.compile(
+    r'\.env\b|^\.(npmrc|pypirc|netrc|pgpass|htpasswd)$|\.(p12|pfx|jks|keystore|ppk|kdbx|asc)$|^id_(rsa|dsa|ecdsa|ed25519)|'
+    r'(credential|secret|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt|env|properties)$|^credentials$|\.tfvars$', re.IGNORECASE)
 
 
 @dataclass
@@ -222,9 +228,27 @@ def build_file_changes(numstat_text, namestatus_text, patch_text,
     return changes
 
 
+def read_worktree(full: str) -> Optional[bytes]:
+    """What Git would store for this path: the target name of a link, never the content behind it."""
+    try:
+        mode = os.lstat(full).st_mode
+        if stat.S_ISLNK(mode):
+            return os.fsencode(os.readlink(full))
+        if not stat.S_ISREG(mode):
+            return None
+        with open(os.open(full, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def resolve_base_args(base: Optional[str], cwd: str) -> List[str]:
     if base:
-        return base.split()
+        refs = base.split()
+        if not 1 <= len(refs) <= 2 or any(r.startswith('-') for r in refs):
+            print('error: --base takes one or two refs, and a ref cannot start with "-"', file=sys.stderr)
+            sys.exit(2)
+        return refs
     r = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'HEAD'], cwd=cwd, capture_output=True, text=True)
     return ['HEAD'] if r.returncode == 0 else [EMPTY_TREE]
 
@@ -260,19 +284,15 @@ def collect_from_git(base: Optional[str]):
     def new_lines_fn(path):
         if fixed:
             return ref_lines(base_args[1], path)
-        try:
-            with open(os.path.join(cwd, path), 'rb') as f:
-                data = f.read()
-            return None if b'\0' in data else data.count(b'\n')
-        except OSError:
-            return None
+        data = read_worktree(os.path.join(cwd, path))
+        return None if data is None or b'\0' in data else data.count(b'\n')
 
     def size_fn(path):
         if fixed:
             r = subprocess.run(['git', 'cat-file', '-s', f'{base_args[1]}:{path}'], cwd=cwd, capture_output=True)
             return int(r.stdout) if r.returncode == 0 else None
         try:
-            return os.path.getsize(os.path.join(cwd, path))
+            return os.lstat(os.path.join(cwd, path)).st_size
         except OSError:
             return None
 
@@ -294,11 +314,8 @@ def collect_from_git(base: Optional[str]):
         path = line[3:].strip()
         if path in tracked:
             continue
-        full = os.path.join(cwd, path)
-        try:
-            with open(full, 'rb') as f:
-                data = f.read()
-        except OSError:
+        data = read_worktree(os.path.join(cwd, path))
+        if data is None:
             continue
         size = len(data)
         if b'\0' in data:
@@ -472,7 +489,7 @@ def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional
     """-> (rows sorted by score, cut). A row is flagged when its score is above the cut fitted on dev data."""
     weights = suspicion.load_weights()
     free = suspicion.score_files(
-        [(fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines]) for fc in changes],
+        [(fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines], fc.patch) for fc in changes],
         request, weights)
     judged = suspicion.parse_judged(judged_text, [fc.path for fc in changes]) if judged_text is not None else None
     cut = weights['cut_judged' if judged else 'cut_free']
@@ -484,10 +501,16 @@ def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional
     return sorted(rows, key=lambda r: (-r['score'], r['path'])), cut
 
 
+def holds_secret(fc: FileChange) -> bool:
+    base = os.path.basename(fc.path)
+    return bool(SECRET_FILENAME_RE.search(base) or PRIVATE_FILENAME_RE.search(base) or SECRET_CONTENT_RE.search(fc.patch))
+
+
 def model_prompt(changes: List[FileChange], request: str) -> str:
     status = {'new': 'added', 'deleted': 'removed'}
-    return suspicion.judge_prompt(request, [], [
-        (fc.path, f'{status.get(fc.status, fc.status)}, +{fc.added} -{fc.removed}', fc.patch) for fc in changes])
+    return suspicion.judge_prompt(request, [
+        (fc.path, f'{status.get(fc.status, fc.status)}, +{fc.added} -{fc.removed}',
+         '(content left out: it may hold a secret)' if holds_secret(fc) else fc.patch) for fc in changes])
 
 
 # ---------------------------------------------------------------- render --

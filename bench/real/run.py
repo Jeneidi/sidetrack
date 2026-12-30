@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Score every file of a set with one method and save it: python3 bench/real/run.py second flags kinds free plain sidetrack
+"""Score every file of a set with one method and save it: python3 bench/real/run.py named_test flags kinds words norequest free plain sidetrack old
 
-flags  the old script: any red flag from scope_report.py
-kinds  a rule with no model and no request: lockfile, ignore file, toolchain pin, build output or new write-up
-free   the new score in scripts/suspicion.py, no model
-plain  Claude Haiku with a plain prompt (scripts/suspicion.py): request + diff, score 0 to 100 per file
+flags      the old script: any red flag from scope_report.py
+kinds      a rule with no model and no request: lockfile, ignore file, toolchain pin, build output or new write-up
+words      a keyword search with the request (BM25): the worse a file matches, the higher its score
+norequest  the new score with an empty request
+free       the new score in scripts/suspicion.py, no model
+plain      Claude Haiku with a plain prompt (scripts/suspicion.py): request + diff, score 0 to 100 per file
 sidetrack  plain and free mixed, from their saved scores
-old    Claude Haiku with the old SKILL.md, the old script report and the same diff
+old        Claude Haiku with the old SKILL.md, the old script report and the same diff
 
-The first test also has judge (a 35 line rubric, see commit 91053b8) and sidetrack (judge + free with
-the weights of that commit). The rubric did not beat the plain prompt, so it was dropped.
+A model method takes "=60" to ask about the first 60 diffs only: plain=60. On a fitting set that has a saved file,
+plain asks about the pull requests in that file.
 """
 import json
 import re
@@ -18,7 +20,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from data import STATUS, load, prompt, request, suspicion, tool_files
+from data import STATUS, load, prompt, suspicion, tool_files
 from evaluate import read_scores
 from model import ask, first_json, spent
 import scope_report as sr
@@ -61,8 +63,10 @@ def score(method, pr):
         rows = suspicion.features(tool_files(pr), pr['request'])
         return {p: float(suspicion.file_kind(p) in ('lockfile', 'ignore', 'pin', 'dropping') or x['new_note'] > 0)
                 for p, x in zip(paths, rows)}
-    if method == 'free':
-        rows = suspicion.score_files(tool_files(pr), request(pr), suspicion.load_weights())
+    if method == 'words':
+        return {p: round(1 - x['fits_request'], 5) for p, x in zip(paths, suspicion.relevance(tool_files(pr), pr['request']))}
+    if method in ('free', 'norequest'):
+        rows = suspicion.score_files(tool_files(pr), pr['request'] if method == 'free' else '', suspicion.load_weights())
         return {p: round(s, 5) for p, (s, _) in zip(paths, rows)}
     if method == 'old':
         changes, flags = old_report(pr)
@@ -93,10 +97,17 @@ def save(split, method, prs, rows):
 
 
 def main(split, methods):
-    prs = load(split)
+    everything = load(split)
     for m in methods:
+        m, _, limit = m.partition('=')
+        prs = everything[:int(limit)] if limit else everything
+        saved = HERE / f'{split}_{m}.jsonl'
+        if m == 'plain' and not split.endswith('_test') and saved.exists():
+            ids = {json.loads(l)['id'] for l in saved.read_text().splitlines()}
+            prs = [p for p in everything if p['id'] in ids]
         if m == 'sidetrack':
             weights, free, judged = suspicion.load_weights(), read_scores(split, 'free'), read_scores(split, 'plain')
+            prs = [p for p in prs if (p['id'], p['files'][0]['path']) in judged]
             rows = [{f['path']: round(suspicion.blend(judged[k], free[k], weights), 5)
                      for f in p['files'] for k in [(p['id'], f['path'])]} for p in prs]
             save(split, m, prs, rows)

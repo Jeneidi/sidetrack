@@ -1,4 +1,11 @@
-# Plan, written before the final test was built
+# Read this first
+
+There were three rounds. The third one, at the end of this file, holds the current numbers. The first two tests are spent,
+and a review found that both had a fault: the text given to the methods held messages that people wrote while the work was
+under review. A few of them were about the very file to be found ("why this file? we don't need it"). Their pull requests are
+fitting data now, without those messages. The scores of rounds one and two are in the Git history at commit `f883fd0`.
+
+# Round one: plan, written before the test was built
 
 **Weak point.** The old benchmark is 43 diffs the author wrote, with labels checked against the
 tool. It measures whether a pattern matcher fires. The question a user has, "which of these edits
@@ -52,7 +59,7 @@ at list price, $6.64 spent before the final test.
 
 ---
 
-# First test: result, and why there is a second one
+# Round one: result, and why there is a second test
 
 242 pull requests, 192 repositories, 156 taken-out files. Catches at 5% false alarms:
 old script 14%, file type rule 26%, new free score 36%, old skill 43%, plain prompt 69%, sidetrack 69%.
@@ -71,15 +78,15 @@ That test is spent. Its cases were opened to look at the errors. Then:
 2. The free score is refitted on dev + extra + final (436 taken-out files instead of 280). More signals
    and tree models were tried in cross-validation and gave nothing, so the signals stay the same.
 
-# Second test, written before it was built
+# Round two: plan, written before the test was built
 
 **Data, first choice, given up.** Pull requests newer than the AIDev data. Search and then a pass over 1,047
 unused repositories (1,953 merged Copilot pull requests with a request) gave 2 cases and no confirmed label.
 Reviewers now rarely leave such line comments on them. Nothing was scored.
 
 **Data, used.** The held-out half of AIDev still has repositories that no set above used: those whose pull requests
-have no saved prompt and no linked issue. There the title is the only trace of the request, so this test is
-harder on anything that reads the request. Same label rules, same two comment readers, as many controls as
+have no saved prompt and no linked issue. There the title is the only trace of the request. (Wrong as built: the
+methods also got the messages written before the cut, in 55 of 112 pull requests.) Same label rules, same two comment readers, as many controls as
 cases. Only counts have been seen (282 candidates in 177 repositories, before labels).
 
 **Main measure.** `free` minus `flags`, new script against old script, no model in either: share of
@@ -90,7 +97,7 @@ the free score.
 
 **Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.
 
-# Second test: result
+# Round two: result
 
 112 pull requests (56 cases, 56 controls), 95 repositories, 69 taken-out files, 905 kept files. Scored once.
 
@@ -102,3 +109,47 @@ the free score.
   66 plainly ask to take the edit out, 3 are arguable. No label was changed. No person has checked the labels.
 
 Listed model cost of everything: $13.78 (cap $15).
+
+# Round three: plan, written before the tests were built
+
+**Weak points found in review.** (1) The leaked messages above. (2) The script without a model did not use the request: with
+an empty request it caught exactly as many files. (3) `--prompt` followed links out of the repository.
+
+**What changed in the method.**
+
+- The input of every method is the request as it was when the pull request was opened, and the diff. Nothing else.
+  The request is the saved prompt, else the linked issue, else the title. An agent may have edited the title later.
+- New signals compare each file with the request: a word search, and a walk from the best matches to files that share rare
+  words, a folder or a name with them. A file the request names is never marked. A file it says to leave alone always is.
+- The fitting data now holds the same diff with two different requests, so that knowing which files are odd is not enough.
+- 100 small trees instead of a logistic regression.
+
+**Fitting data.** `dev`, `extra`, `final`, `second`, `named_fit` (796 taken-out files in all), and `mixed_fit` (700 repositories).
+Ten-fold cross-validation with whole repositories held out: real removals 47% caught at 5% false alarms (39% with an empty
+request, file type rule 31%), mixed diffs 84% right order (50% with an empty request, word search 81%).
+These choices were made on that data, so the numbers are a little optimistic: signals, tree size, the weight of the made-up
+cases (.05), the prompt (unchanged since round two). Tried and dropped: a table of which request words go with which file
+names from 40,000 pull requests, a pairwise "same change" model, word rarity over all repositories, a two-step model.
+
+**Test 1, `named_test`, real removals.** Merged agent pull requests in the held-out half of the repositories, minus every
+repository that an earlier set opened. A person asked to take a file out, in a comment on the file or one that names it. Two
+model readers must agree, and the merged pull request must not have the file. Rounds one and two found cases by phrases. This
+one takes any comment with a word like remove, revert, unneeded or why, and leaves the decision to the readers. As many
+controls as there are, up to the number of cases. Only counts have been seen: 520 candidates in 358 repositories, 390 controls.
+
+**Test 2, `mixed_test`, does the request decide?** 300 of those held-out repositories. Two merged pull requests of the same
+repository, opened close together, are put into one diff. With the request of one, the files of the other do not belong, and
+the other way round. Every mix is scored with both requests, so a method that ignores the request gets exactly 50%.
+Made up, but no label is a judgement.
+
+**Main measures. A win needs both paired 95% intervals above zero** (10,000 or 2,000 draws of whole repositories).
+
+1. Test 1: share of taken-out files caught when 5% of the kept files may be flagged, `free` minus `kinds`, the file type rule.
+2. Test 2: how often a file that does not belong ranks above one that does in the same diff, `free` minus `words`, the word search.
+
+**Reported whatever they show.** `flags` (old script), `free` against itself with an empty request, `plain` (Claude Haiku 5.5
+with a plain prompt, the strongest simple rival), `sidetrack` (plain + free) minus `plain`, `old` (the old Claude skill, test 1),
+clean pull requests with a mark, and repositories whose owner is in no fitting set. On test 2 the model is asked about the
+first 160 rows (80 mixes) to save cost.
+
+**Cost.** $15 at list price for this round, $1.25 spent so far. Rounds one and two cost $13.78.

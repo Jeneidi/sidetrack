@@ -12,6 +12,7 @@ from scripts.scope_report import parse_patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "real"))
 import build  # noqa: E402
+import build2  # noqa: E402
 
 
 class ReportTests(unittest.TestCase):
@@ -127,6 +128,39 @@ class SuspectTests(unittest.TestCase):
         for part in ("ignore spaces", "=== app/parser.py (modified, +1 -1)", "+# What I did", "=== go.sum (modified, +0 -1)"):
             self.assertIn(part, out)
 
+    def test_prompt_never_sends_outside_files_or_secrets(self):
+        outside = Path(self.tmp.name) / "outside.txt"
+        outside.write_text("TOPSECRETVALUE\n")
+        (self.root / "link.txt").symlink_to("../outside.txt")
+        (self.root / "folder").symlink_to(Path(self.tmp.name))
+        (self.root / "app" / "parser.py").unlink()
+        (self.root / "app" / "parser.py").symlink_to(outside)
+        (self.root / ".env").write_text("DB=ENVVALUE\n")
+        (self.root / "service-account.json").write_text('{"k": "JSONVALUE"}\n')
+        (self.root / "notes.py").write_text("x = 1\npassword = 'abcdefghijkl1234'\n")
+        out = self.run_tool("--prompt").stdout
+        for value in ("TOPSECRETVALUE", "ENVVALUE", "JSONVALUE", "abcdefghijkl1234"):
+            self.assertNotIn(value, out)
+        self.assertIn("+../outside.txt", out)
+        self.assertEqual(out.count("may hold a secret"), 3)
+        self.assertNotIn("TOPSECRETVALUE", self.run_tool("--json").stdout)
+
+    def test_base_cannot_be_an_option(self):
+        target = Path(self.tmp.name) / "written"
+        for base in (f"--output={target}", f"HEAD --output={target}", "a b c", " "):
+            self.assertEqual(self.run_tool(f"--base={base}").returncode, 2, base)
+        self.assertFalse(target.exists())
+
+    def test_the_request_moves_the_ranking(self):
+        def scores(text):
+            self.ask.write_text(text)
+            return {x["path"]: x for x in json.loads(self.run_tool("--json").stdout)["suspects"]}
+        parser, sums = scores("parse_date in app/parser.py should ignore spaces around the date"), scores("Tidy the checksums in go.sum")
+        self.assertGreater(parser["go.sum"]["score"], sums["go.sum"]["score"])
+        self.assertLess(parser["app/parser.py"]["score"], sums["app/parser.py"]["score"])
+        self.assertFalse(sums["go.sum"]["flagged"])
+        self.assertTrue(scores("parse_date should ignore spaces. Do not touch go.sum")["go.sum"]["flagged"])
+
     def test_usage_errors(self):
         self.ask.write_text(" \n")
         self.assertEqual(self.run_tool().returncode, 2)
@@ -148,7 +182,7 @@ class SuspectTests(unittest.TestCase):
         self.assertEqual(list(files), ["a"])
 
     def test_long_patches_are_cut_and_every_file_stays(self):
-        text = suspicion.judge_prompt("do x", [], [(f"f{i}", "modified", "+y\n" * 20000) for i in range(5)])
+        text = suspicion.judge_prompt("do x", [(f"f{i}", "modified", "+y\n" * 20000) for i in range(5)])
         self.assertLess(len(text), 32000)
         self.assertEqual(text.count("[... cut ...]"), 5)
 
@@ -158,16 +192,33 @@ class RealBenchTests(unittest.TestCase):
         body = "I also changed go.sum\n<!-- START COPILOT ORIGINAL PROMPT -->\n> Fix the parser bug, please\n"
         self.assertEqual(build.request_of(body, "2026", []), ("Fix the parser bug, please", "prompt"))
         self.assertEqual(build.request_of("I also changed go.sum", "2026", []), (None, None))
+        tips = "<!-- START COPILOT CODING AGENT TIPS -->\nupgrade your docs"
+        self.assertEqual(build.request_of("<summary>Original prompt</summary>\n> Fix the parser bug, please\n" + tips, "2026", []),
+                         ("Fix the parser bug, please", "prompt"))
         late = [("Later issue", "text", "2027"), ("Earlier issue", "text", "2025")]
         self.assertEqual(build.request_of("", "2026", late), ("Earlier issue\ntext", "issue"))
+
+    def test_which_comments_become_candidates(self):
+        self.assertEqual(build2.named_files("Looks good. Please remove go.sum from this PR.\n> revert x.py\n```\nrm y.py\n```"), {"go.sum"})
+        self.assertEqual(build2.named_files("parser.py looks good"), set())
+        self.assertTrue(build2.matches("./docs/a.md", "docs/a.md") and build2.matches("a.md", "docs/a.md"))
+        self.assertFalse(build2.matches("a.md", "docs/ba.md"))
+
+    def test_nothing_written_later_reaches_a_method(self):
+        import data
+        pr = {"request": "Fix it", "later": ["why this file? remove it"], "files": [
+            {"path": "a.py", "prev": None, "status": "added", "add": 1, "rem": 0, "patch": "@@ -0,0 +1 @@\n+x"}]}
+        self.assertNotIn("remove it", data.prompt(pr))
 
     def test_repositories_do_not_cross_the_split(self):
         def repos(name):
             lines = (Path(build.__file__).parent / f"{name}_labels.jsonl").read_text().splitlines()
             return {json.loads(l)["id"].split("#")[0] for l in lines}
         self.assertEqual({build.bucket(r) for r in repos("dev") | repos("extra")}, {"dev"})
-        self.assertEqual({build.bucket(r) for r in repos("final") | repos("second")}, {"final"})
-        self.assertFalse(repos("second") & repos("final"))
+        fitted = {r.lower() for n in ("dev", "extra", "final", "second", "named_fit", "mixed_fit") for r in repos(n)}
+        for name in ("named_test", "mixed_test"):
+            self.assertEqual({build.bucket(r) for r in repos(name)}, {"final"})
+            self.assertFalse({r.lower() for r in repos(name)} & fitted)
 
     def test_published_numbers_come_from_the_saved_scores(self):
         try:
@@ -175,15 +226,30 @@ class RealBenchTests(unittest.TestCase):
         except ImportError:
             self.skipTest("numpy is only needed for the benchmark")
         import evaluate
-        rows = [((p["id"], path), y) for p in evaluate.read_labels("second") for path, y in p["files"] if y is not None]
-        y = np.array([r[1] for r in rows], float)
-        saved = json.loads((evaluate.HERE / "second_results.json").read_text())["methods"]
-        got = {m: round(evaluate.catch(y, np.array([s[r[0]] for r in rows])), 3)
-               for m in saved for s in [evaluate.read_scores("second", m)]}
-        self.assertEqual(got, {m: v["catch@5%"] for m, v in saved.items()})
         readme = (bench.REPO_ROOT / "README.md").read_text()
-        for m in ("flags", "kinds", "free", "plain", "sidetrack"):
-            self.assertRegex(readme, rf"\| \**{got[m]:.0%}\** \|")
+        for split, name in (("named_test", "catch@5%"), ("mixed_test", "right order")):
+            rows = [((p["id"], path), y) for p in evaluate.read_labels(split) for path, y in p["files"] if y is not None]
+            saved = json.loads((evaluate.HERE / f"{split}_results.json").read_text())["methods"]
+            for m, v in saved.items():
+                scores = evaluate.read_scores(split, m)
+                part = [(k, y) for k, y in rows if k in scores]
+                y, s = np.array([r[1] for r in part], float), np.array([scores[r[0]] for r in part])
+                got = evaluate.catch(y, s) if split == "named_test" else evaluate.inside(y, s, np.array([r[0][0] for r in part]))
+                self.assertEqual(round(got, 3), v[name], (split, m))
+                if m != "norequest" or split == "named_test":
+                    self.assertRegex(readme, rf"\| \**{v[name]:.0%}\** \|", (split, m))
+
+    def test_a_blind_method_gets_exactly_chance_on_the_mixed_set(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is only needed for the benchmark")
+        import evaluate
+        rows = [(p["id"], path, y) for p in evaluate.read_labels("mixed_test") for path, y in p["files"]]
+        ids, y = np.array([r[0] for r in rows]), np.array([r[2] for r in rows], float)
+        s = np.array([hash(r[1]) % 997 for r in rows], float)
+        self.assertAlmostEqual(evaluate.inside(y, s, ids), .5)
+        self.assertAlmostEqual(evaluate.catch(y, s), .05)
 
     def test_measure(self):
         try:
