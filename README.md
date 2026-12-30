@@ -7,93 +7,81 @@
 
 # sidetrack
 
-**When you ask a coding agent for one thing, it often does that thing plus four other things.**
+**You asked a coding agent for one thing. Which of its edits did nobody ask for?**
 
-Sidetrack is a Claude Code skill for checking a diff against your request.
-It lists changed files and flags edits worth inspecting. Claude reads the relevant
-changes and explains which ones fall outside the request.
+Give sidetrack your request and the diff. It ranks the changed files by how likely a reviewer is to say
+"this does not belong here". It needs no model and no install. A model's answer can be mixed in.
 
 ![python](https://img.shields.io/badge/python-stdlib%20only-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-8A2BE2)
 
-A dependency update can be the whole task or an unrelated change. The script flags
-the manifest edit in either case. The [benchmark](#benchmarks) measures those flags.
-Claude's accuracy at judging scope is still unmeasured.
+```
+$ python3 scripts/scope_report.py --request ask.txt
 
-## How it works
+LOOK HERE FIRST (3 of 5 files above the line at 0.25)
+  >> 0.77  package-lock.json  (shares few names with the other edits, new file, lockfile)
+  >> 0.49  requirements.txt  (shares few names with the other edits, request does not mention dependencies, dependency manifest)
+  >> 0.45  .github/workflows/ci.yml  (request does not mention CI, shares few names with the other edits)
+```
 
-- **`scripts/scope_report.py`** is deterministic and does the mechanical work only: collect
-  every changed file, compute churn, group by directory, and run pattern-based detectors for
-  known red flags. It never judges intent and never calls a model. Same diff in, same output
-  out, every time.
-- **`SKILL.md`** asks Claude to state the scope, inspect the relevant hunks, classify
-  every changed file and recommend whether to accept, edit or split the change.
+(Request: "Harden login() in src/auth/login.py so it stops swallowing request errors silently." An example
+diff from [bench/corpus.py](bench/corpus.py).)
 
-### What it detects
+## Does it work?
 
-The script never says "this is wrong." It says "this file changed, here is where, here is why
-it's worth a second look." Severity is about how often the pattern signals a real problem, not
-about how bad this specific instance necessarily is.
+The test uses real, merged pull requests by coding agents. In half of them a human reviewer had a file taken out.
+Each method has to find those files. Final test: 112 pull requests from 95 repositories that no earlier step used.
 
-| Flag | Severity | What trips it |
-|---|---|---|
-| `TEST_DELETED` | high | A file matching a test naming/path convention (`test_*.py`, `*_test.py`, `*.spec.js`, `tests/`, `spec/`, `__tests__/`) was deleted. Also fires when a test is renamed to a non-test path, since rename detection is intentionally off (see Limitations). |
-| `TEST_SKIPPED` | high | An added line matches a skip/focus marker: `@pytest.mark.skip`, `@pytest.mark.xfail`, `unittest.skip`, `.skip(`, `.only(`, `xit(`, `fit(`, `xdescribe(`, `fdescribe(`, `t.Skip(`. |
-| `ASSERTION_REMOVED` | high | More assertion-shaped lines (`assert`, `assertEqual`, `expect(`, `.should.`, etc.) were removed from a file than were added back. |
-| `ERROR_HANDLING_REMOVED` | high | More error-handling lines (`try:`, `except`, `catch(`, `.catch(`, `rescue`, `if err != nil`) were removed than added. |
-| `CI_CONFIG_TOUCHED` | high | A file under `.github/workflows/`, `.circleci/`, a `Dockerfile*`, or a known CI/deploy config (`.gitlab-ci.yml`, `.travis.yml`, `Jenkinsfile`, `vercel.json`, `netlify.toml`, `docker-compose.yml`) was touched. |
-| `SECRET_FILE` | high | A credential-shaped filename was touched: `.env*`, `credentials.json`, `secrets.yml`, `id_rsa`, `*.pem`, `*.key`. |
-| `SECRET_PATTERN` | high | An added line matches a secret-shaped pattern: a PEM private key header, an AWS access key (`AKIA...`), an OpenAI-style key (`sk-...`), a GitHub token (`ghp_...`), a Slack token (`xox...`), or a quoted literal assigned to something named `api_key`/`secret`/`password`/`token`. |
-| `DEPENDENCY_MANIFEST_CHANGED` | medium | `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, or `Gemfile` changed. |
-| `LOCKFILE_CHURN` | medium | A lockfile changed (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Cargo.lock`, `Gemfile.lock`, `uv.lock`, `Pipfile.lock`, `composer.lock`). |
-| `GOVERNANCE_FILE_CHANGED` | medium | `.gitignore` or a `LICENSE*` file changed. |
-| `WHOLESALE_REWRITE` | medium | A modified file (at least 10 lines before the change) had added+removed lines cover 70% or more of the larger of its old and new line counts. |
-| `LARGE_BLOB_ADDED` | medium | A new file is binary, over 500KB, or lives under `node_modules/`, `vendor/`, `dist/`, or `build/`. |
-| `TODO_DELETED` | low | A `TODO`/`FIXME`/`XXX` marker was removed from a file without an equivalent marker added back. |
+| Share of taken-out files caught, when 5% of the kept files may be flagged | |
+|---|---|
+| Old sidetrack script (pattern flags) | 7% |
+| Simple file type rule (lockfiles, ignore files, build output, new write-ups) | 21% |
+| **New script, no model** | **38%** |
+| Claude Haiku 5.5 with a plain prompt | 74% |
+| New script + that same Haiku answer | 78% |
 
-## Benchmarks
+- The new script beats the old one by 31 points (95% interval 14 to 41) and the file type rule by 16 (4 to 28).
+- **A plain prompt to a model catches far more than the script alone.** Adding the script to it gives 5 points
+  more, but the interval is -5 to 19, so that gain is not shown.
+- With the line it ships with, the script catches 39% and wrongly marks 7.0% of the kept files. The old flags
+  caught 19% and marked 13.7%. With the model mixed in it is 77% and 4.4%.
 
-`python3 bench/run_bench.py` replays each [synthetic scenario](bench/corpus.py) in a
-temporary Git repository. It scores each changed file against 13 flag types. The
-original labels were checked against the tool. There is no independent evaluation
-on real agent sessions.
+How it was measured:
 
-Across 43 diffs, the detectors found 35 of 36 labeled signals with no extra flags.
-Precision was 1.000, recall was 0.972 and F1 was 0.986. The report used 34.3%
-fewer tokens at the median. For the requested dependency update, the report was
-42.2% longer than the diff.
+- A file counts as *taken out* when a reviewer said on it that the edit should not be there and the merged pull
+  request no longer has it. Two model readers label each comment without seeing any score, and must agree.
+  69 files qualified. Files that were merged without complaint count as *kept* (905).
+- The request in this test is only the pull request title. In an [earlier test](bench/real/final_results.json)
+  with the full prompt or issue (242 pull requests, 192 other repositories) an earlier fit of the script caught 36%, the old
+  one 14%, the file type rule 26%, the plain prompt 69% and the old Claude skill 43%. That skill gives only three verdicts. At
+  the false alarm rate it really had (8.1%) it caught 69%, as many as the new version (71%, no clear difference).
+- That earlier test also killed an idea: a long rubric that gained 13 points on development data gained
+  nothing on new repositories, so it was dropped. [PLAN.md](PLAN.md) has each plan as written before its test.
+- Intervals draw whole repositories again 10,000 times, with the same draw for both methods.
+  All numbers: [second_results.json](bench/real/second_results.json).
 
-The missed check is in `tests/test_login.py`. The test used to require status 200.
-Its replacement accepts any non-null response. The script counts assertion lines,
-so it misses this change. The benchmark counts it as a false negative. The runner
-writes both result files and exits 1 whenever a label differs from the output.
+## Use it
 
-The requested dependency update and weekday refactor are both in scope. Their
-manifest and rewrite flags are correct mechanical signals. A scope verdict that
-rejects either file would be a false positive.
+```bash
+python3 scripts/scope_report.py --request ask.txt                   # staged + unstaged vs HEAD
+python3 scripts/scope_report.py --request ask.txt --base main       # main vs the working tree
+python3 scripts/scope_report.py --request ask.txt --base "main HEAD"  # two commits
+python3 scripts/scope_report.py                                     # flags only, no request
+```
 
-See the [measurements](bench/results.md) and [raw run](bench/results.jsonl).
-The run uses the optional `tiktoken` package in `bench/requirements.txt` for
-`cl100k_base` counts. Without it the runner labels its character-based estimates.
-Token counts compare diff text with report text. They exclude the instructions,
-follow-up reads and responses. Total review cost and accuracy remain unmeasured.
+Add a model. The script never calls one itself:
 
-### Comparing scope verdicts
+```bash
+python3 scripts/scope_report.py --request ask.txt --prompt | claude -p --model claude-haiku-5-5 > answer.json
+python3 scripts/scope_report.py --request ask.txt --judged answer.json
+```
 
-Use the same Claude version and settings for two fresh sessions per scenario.
-Give both the request. In one, follow `SKILL.md` with the report and access to the
-diff for inspection. In the other, give only the raw diff and ask for the same
-per-file classifications. The raw run contains `request`, `report` and `diff`.
-Keep scenario names, labels and scores out of both sessions.
+An answer with a missing file, a wrong shape or a score outside 0 to 100 is an error (exit 2), never a clean result.
 
-Save each set of verdicts as a JSON object keyed by scenario name, then exact path.
-For example, one entry is `{"fix_off_by_one": {"src/stats.py": "IN SCOPE"}}`.
-Include all scenarios and every changed file. Run
-`python3 bench/run_bench.py --scope skill.json raw.json` to score both sets against
-`out_of_scope`. A file with any unrelated edit counts as `OUT OF SCOPE`.
-`IN SCOPE` and `ADJACENT AND JUSTIFIED` both count as negatives. The scorer runs
-offline. No Claude verdicts have been collected for this benchmark.
+As a hook or CI gate: `--fail-on suspect` exits 1 when a file is above the line. `--fail-on high` (the default),
+`medium` or `low` does the same for the flags below. Exit 2 is a usage or repository error. `--json` prints
+everything for other programs.
 
 ## Install
 
@@ -116,103 +104,72 @@ loads the same install as `sidetrack@skills-dir`, per Claude Code's [skills-dire
 loading](https://code.claude.com/docs/en/plugins-reference#skills-directory-plugins). No
 marketplace, no separate install command. Skip that one `cp` if you only want the plain skill.
 
-**As a plain CLI**, no Claude Code required:
+## How it works
 
-```bash
-python3 scripts/scope_report.py                  # staged + unstaged vs HEAD
-python3 scripts/scope_report.py --base main       # main vs current working tree
-python3 scripts/scope_report.py --base "main HEAD"  # two fixed commits, no working tree
-python3 scripts/scope_report.py --json            # machine-readable
-```
+1. `scripts/scope_report.py` reads the diff from Git.
+2. `scripts/suspicion.py` turns each file into 36 numbers. What kind of file is it: lockfile, ignore file, build
+   output, write-up, test, source? Does the request mention it, or dependencies, or CI? Does it share names or a
+   folder with the other edits?
+3. A logistic regression turns them into one score. Its weights are in `scripts/weights.json`. They were fitted on
+   real pull requests where a reviewer had an edit taken out.
+4. With `--judged`, the model's score and this score are mixed.
+5. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
 
-**As a pre-commit hook or CI gate**, using the exit code:
+### Flags
 
-```bash
-python3 /path/to/scope_report.py --fail-on high
-```
+The script also lists patterns worth a second look, whatever the request was.
 
-Exit 0 means no flag reached the chosen severity. Exit 1 means at least one did.
-Exit 2 indicates a usage or repository error, such as an invalid ref.
-`--fail-on` accepts `low`, `medium`, or `high` (default `high`).
+| Flag | Severity | What trips it |
+|---|---|---|
+| `TEST_DELETED` | high | A file matching a test naming/path convention (`test_*.py`, `*_test.py`, `*.spec.js`, `tests/`, `spec/`, `__tests__/`) was deleted. Also fires when a test is renamed to a non-test path, since rename detection is intentionally off (see Limitations). |
+| `TEST_SKIPPED` | high | An added line matches a skip/focus marker: `@pytest.mark.skip`, `@pytest.mark.xfail`, `unittest.skip`, `.skip(`, `.only(`, `xit(`, `fit(`, `xdescribe(`, `fdescribe(`, `t.Skip(`. |
+| `ASSERTION_REMOVED` | high | More assertion-shaped lines (`assert`, `assertEqual`, `expect(`, `.should.`, etc.) were removed from a file than were added back. |
+| `ERROR_HANDLING_REMOVED` | high | More error-handling lines (`try:`, `except`, `catch(`, `.catch(`, `rescue`, `if err != nil`) were removed than added. |
+| `CI_CONFIG_TOUCHED` | high | A file under `.github/workflows/`, `.circleci/`, a `Dockerfile*`, or a known CI/deploy config (`.gitlab-ci.yml`, `.travis.yml`, `Jenkinsfile`, `vercel.json`, `netlify.toml`, `docker-compose.yml`) was touched. |
+| `SECRET_FILE` | high | A credential-shaped filename was touched: `.env*`, `credentials.json`, `secrets.yml`, `id_rsa`, `*.pem`, `*.key`. |
+| `SECRET_PATTERN` | high | An added line matches a secret-shaped pattern: a PEM private key header, an AWS access key (`AKIA...`), an OpenAI-style key (`sk-...`), a GitHub token (`ghp_...`), a Slack token (`xox...`), or a quoted literal assigned to something named `api_key`/`secret`/`password`/`token`. |
+| `DEPENDENCY_MANIFEST_CHANGED` | medium | `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, or `Gemfile` changed. |
+| `LOCKFILE_CHURN` | medium | A lockfile changed (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `Cargo.lock`, `Gemfile.lock`, `uv.lock`, `Pipfile.lock`, `composer.lock`). |
+| `GOVERNANCE_FILE_CHANGED` | medium | `.gitignore` or a `LICENSE*` file changed. |
+| `WHOLESALE_REWRITE` | medium | A modified file (at least 10 lines before the change) had added+removed lines cover 70% or more of the larger of its old and new line counts. |
+| `LARGE_BLOB_ADDED` | medium | A new file is binary, over 500KB, or lives under `node_modules/`, `vendor/`, `dist/`, or `build/`. |
+| `TODO_DELETED` | low | A `TODO`/`FIXME`/`XXX` marker was removed from a file without an equivalent marker added back. |
 
-Requires Python 3 only. No `pip install`, no network call, no API key.
+The old test for these flags is still here: 43 diffs the author wrote, 35 of 36 expected flags found, none extra
+(`python3 bench/run_bench.py`, [results](bench/results.md)). It checks the pattern matcher, not scope.
 
-## Worked example
-
-The `harden_login_error_handling` scenario asks for `login()` to stop swallowing
-request errors. The saved run produced this report.
-
-```
-Sidetrack scope report (base: HEAD)
-Files changed: 5  (+13 / -10)
-
-MODIFIED  .github/workflows/ci.yml                   (+0 / -4)
-NEW       package-lock.json                          (+5 / -0)
-MODIFIED  requirements.txt                           (+1 / -0)
-MODIFIED  src/auth/login.py                          (+5 / -5)
-MODIFIED  tests/test_login.py                        (+2 / -1)
-
-By directory:
-  .                        2 files  (+6 / -0)
-  .github/workflows        1 file  (+0 / -4)
-  src/auth                 1 file  (+5 / -5)
-  tests                    1 file  (+2 / -1)
-
-RED FLAGS (3 high, 3 medium, 1 low)
-  [HIGH  ] CI_CONFIG_TOUCHED          .github/workflows/ci.yml:3                   CI/deploy config touched
-  [HIGH  ] ERROR_HANDLING_REMOVED     src/auth/login.py:5                          removed error handling: try:
-  [HIGH  ] TEST_SKIPPED               tests/test_login.py:9                        added pytest.mark.skip: @pytest.mark.skip(reason="flaky in CI")
-  [MEDIUM] LOCKFILE_CHURN             package-lock.json:1                          package-lock.json lockfile churned
-  [MEDIUM] DEPENDENCY_MANIFEST_CHANGED requirements.txt:2                           requirements.txt changed: likely a new or updated dependency
-  [MEDIUM] WHOLESALE_REWRITE          src/auth/login.py                            10 lines churned of ~14 original (71%)
-  [LOW   ] TODO_DELETED               src/auth/login.py:13                         marker removed without resolving: # TODO: handle expired tokens
-```
-
-**Example verdict**
-
-Reject and split. Removing the catch lets errors propagate.
-The same file also adds `logout()` and drops an unrelated TODO. Keep the error fix
-and split out those changes. The test file weakens the status check and skips
-another test. The CI edit, Flask dependency and lockfile are also outside the request.
-The weakened check is visible only in the diff.
-
-## Reproduce the self-checks
+## Run the tests again
 
 ```bash
 python3 scripts/scope_report.py --selftest
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests
+
+pip install -r bench/requirements.txt
+python3 bench/real/evaluate.py second   # from the saved scores, no model, no download
+python3 bench/real/evaluate.py final
+
+python3 bench/real/build.py second      # rebuild the set: needs gh, claude and the earlier sets, about 15 minutes
+python3 bench/real/run.py second flags kinds free plain sidetrack
 ```
 
-The first command runs the built-in checks. The second covers Git behavior,
-patch parsing and benchmark scoring. Both run without model calls or credentials.
+The repo holds pull request ids, file paths, labels and scores. Diffs, requests and comments are fetched, not copied.
 
-## Limitations
+## Limits
 
-- **It cannot know intent.** A `try/except` removal that fixes a real bug looks identical to
-  the script as one that reintroduces a bug. Severity reflects how often a pattern is worth a
-  second look, not a verdict on this specific instance.
-- **It is heuristic pattern matching, not a parser.** All detectors work on the literal text of
-  added/removed diff lines and file paths. There is no AST, no type information, no
-  cross-file reasoning.
-- **Legitimate refactors will trip it.** A genuine large-scale rename, a real test suite
-  cleanup, or a planned dependency bump will show up as `WHOLESALE_REWRITE`, `TEST_DELETED`,
-  or `DEPENDENCY_MANIFEST_CHANGED` exactly like an unwanted one. The skill's job in `SKILL.md`
-  is to read the flag against the actual request and decide, not to treat every flag as an
-  automatic rejection.
-- **Rename detection is deliberately off** (`git diff --no-renames`). A file rename shows up as
-  a delete of the old path plus an add of the new one. This is intentional: it is what makes
-  "a test renamed away from a test-looking name" show up as `TEST_DELETED` on the old path,
-  without a separate rename-tracking detector. The tradeoff is that a large, legitimate
-  rename-only commit shows as churn on two paths instead of one clean rename. Upgrade to
-  rename-aware diffing (`git diff -M`) if that false-positive rate becomes a real problem.
-- **The secret pattern detector is a heuristic, not a secret scanner.** It will miss secrets
-  that do not match its patterns and can false-positive on long test fixtures or example
-  strings that happen to look key-shaped. Use a real secret scanner (gitleaks, trufflehog) for
-  anything security-critical; this flag exists to catch the obvious case during a scope review,
-  not to replace one.
-- **Assertion/error-handling detection is a line-count heuristic**, not control-flow analysis.
-  Moving a `try/except` to wrap a larger block, or replacing one broad `assert` with several
-  narrower ones, can register as "removed" even when the change is a genuine improvement.
+- **It cannot know intent.** A file you wanted can rank high. The mark means "look", not "wrong".
+- **Many removals are a matter of taste.** Reviewers also take out tests and docs that look reasonable. All
+  methods here miss most of those.
+- **It ranks files, not lines.** An unasked edit inside a file the task needs is mostly missed.
+- **The labels are what reviewers did.** "Kept" files include unasked edits nobody complained about, so some false
+  alarms are not false. Cases were found by phrases such as "revert this file", so quieter complaints are missing.
+- **Mostly GitHub Copilot pull requests** in public repositories. Other agents may drift in other ways.
+- A diff can contain text that tries to steer the model. The free score does not read instructions.
+- The secret flags are a rough check. Use gitleaks or trufflehog for real scanning.
+- Renames show as a delete and an add (`git diff --no-renames`), so a test renamed away is still seen.
+
+## Data
+
+[AIDev](https://huggingface.co/datasets/hao-li/AIDev) (CC BY 4.0) and the GitHub API.
 
 ## License
 

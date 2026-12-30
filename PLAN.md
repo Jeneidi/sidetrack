@@ -89,3 +89,16 @@ taken-out files caught at 5% false alarms. A win is a paired 95% interval above 
 the free score.
 
 **Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.
+
+# Second test: result
+
+112 pull requests (56 cases, 56 controls), 95 repositories, 69 taken-out files, 905 kept files. Scored once.
+
+- Main: `free` 38%, `flags` 7%, difference 31 points (14 to 41). A win.
+- `free` minus `kinds`: 16 points (4 to 28). A win.
+- `sidetrack` 78%, `plain` 74%, difference 5 points (-5 to 19). Not shown.
+- One of 112 model answers left out a file and counted as 0.5 for every file of that pull request.
+- After scoring, the comments behind the 69 taken-out files were read again by the AI agent that built this.
+  66 plainly ask to take the edit out, 3 are arguable. No label was changed. No person has checked the labels.
+
+Listed model cost of everything: $13.78 (cap $15).

@@ -13,4 +13,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 scripts/scope_report.py --selftest
+      - run: pip install numpy==2.5.5
       - run: python3 -m unittest discover -s tests -v

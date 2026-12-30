@@ -166,7 +166,24 @@ class RealBenchTests(unittest.TestCase):
             lines = (Path(build.__file__).parent / f"{name}_labels.jsonl").read_text().splitlines()
             return {json.loads(l)["id"].split("#")[0] for l in lines}
         self.assertEqual({build.bucket(r) for r in repos("dev") | repos("extra")}, {"dev"})
-        self.assertEqual({build.bucket(r) for r in repos("final")}, {"final"})
+        self.assertEqual({build.bucket(r) for r in repos("final") | repos("second")}, {"final"})
+        self.assertFalse(repos("second") & repos("final"))
+
+    def test_published_numbers_come_from_the_saved_scores(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is only needed for the benchmark")
+        import evaluate
+        rows = [((p["id"], path), y) for p in evaluate.read_labels("second") for path, y in p["files"] if y is not None]
+        y = np.array([r[1] for r in rows], float)
+        saved = json.loads((evaluate.HERE / "second_results.json").read_text())["methods"]
+        got = {m: round(evaluate.catch(y, np.array([s[r[0]] for r in rows])), 3)
+               for m in saved for s in [evaluate.read_scores("second", m)]}
+        self.assertEqual(got, {m: v["catch@5%"] for m, v in saved.items()})
+        readme = (bench.REPO_ROOT / "README.md").read_text()
+        for m in ("flags", "kinds", "free", "plain", "sidetrack"):
+            self.assertRegex(readme, rf"\| \**{got[m]:.0%}\** \|")
 
     def test_measure(self):
         try:
