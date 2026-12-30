@@ -74,7 +74,7 @@ That test is spent. Its cases were opened to look at the errors. Then:
 # Second test, written before it was built
 
 **Data.** Merged agent pull requests opened from 2026-04-20 to 2026-12-20, after the AIDev data
-ends, found through GitHub search, from repositories in none of the sets above. Same label rules, same
+ends, from repositories in none of the sets above. Same label rules, same
 two comment readers. Up to 100 cases and as many controls. Nothing from it has been opened.
 
 **Main measure.** `free` minus `flags`, new script against old script, no model in either: share of
@@ -85,6 +85,8 @@ the free score.
 
 **Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.
 
-**Change before any scoring.** The first search found 12 usable pull requests, because Copilot now rarely
-keeps its prompt in the description. The search was widened to pull requests by Copilot, Claude, Devin and
-Cursor that close an issue, with the issue as the request, as in the first test. Only counts had been seen.
+**Changes to the search, before any scoring and with only counts seen.** Copilot now rarely keeps its prompt in
+the description, and GitHub search does not look inside line comments, so the first searches found 12 usable
+pull requests. Instead: all merged Copilot pull requests in that period from the AIDev repositories that
+no set above used and that have at least five Copilot pull requests there. The request is the prompt or the
+issue the pull request closes, as before. Complaints come from the newest 500 line comments of each repository.
