@@ -7,9 +7,9 @@ git working tree (or a fixed ref range), computes churn and a directory
 grouping, and flags high-signal red flags (new dependency, deleted/skipped
 test, fewer assertion lines, removed error handling, CI/deploy config touched,
 secret-shaped content, governance file touched, wholesale rewrite, deleted
-TODO, large/vendored blob). This script never judges intent - that is the
-model's job (see ../SKILL.md). It only reports facts with exact file/line
-locations.
+TODO, large/vendored blob). With --request it also ranks the files by how
+likely a reviewer is to say "this does not belong here" (see suspicion.py).
+It never calls a model: a model's own scores can be passed in with --judged.
 
 Usage:
     python3 scope_report.py                    # staged + unstaged vs HEAD
@@ -17,6 +17,9 @@ Usage:
     python3 scope_report.py --base "abc def"    # two fixed commits, no working tree
     python3 scope_report.py --json              # machine-readable
     python3 scope_report.py --fail-on medium    # exit 1 if medium+ flags exist
+    python3 scope_report.py --request ask.txt   # rank the files against what was asked
+    python3 scope_report.py --request ask.txt --prompt               # print the question for a model
+    python3 scope_report.py --request ask.txt --judged scores.json   # rank with the model's answer
     python3 scope_report.py --selftest          # run built-in checks, no repo needed
 
 Exit codes: 0 = clean (no flag at/above --fail-on), 1 = flags present, 2 = usage/repo error.
@@ -30,6 +33,9 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import suspicion  # noqa: E402
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's universal empty-tree object
 
@@ -106,6 +112,12 @@ class FileChange:
     old_total_lines: Optional[int] = None
     new_total_lines: Optional[int] = None
     size_bytes: Optional[int] = None
+    patch: str = ''
+
+
+def printable(text) -> str:
+    """Paths and code come from the repo under review: no control characters reach the terminal."""
+    return ''.join(c if c.isprintable() else c.encode('unicode_escape').decode() for c in str(text))
 
 
 # ---------------------------------------------------------------- parsing --
@@ -118,7 +130,7 @@ def parse_patch(patch_text: str) -> dict:
     """-U0 unified diff text -> {path: {'added_lines','removed_lines','binary'}}."""
     files = {}
     cur = None
-    for line in patch_text.splitlines():
+    for line in patch_text.split('\n'):  # not splitlines(): a form feed inside a file is not a new line
         m = DIFF_GIT_RE.match(line)
         if m:
             path = m.group(2)
@@ -145,6 +157,20 @@ def parse_patch(patch_text: str) -> dict:
             cur['removed_lines'].append((old_ln, line[1:]))
             old_ln += 1
     return files
+
+
+def split_patches(patch_text: str) -> dict:
+    """Unified diff text -> {path: its hunks}."""
+    out = {}
+    path = None
+    for line in patch_text.split('\n'):
+        m = DIFF_GIT_RE.match(line)
+        if m:
+            path = m.group(2)
+            out[path] = []
+        elif path is not None and (out[path] or line.startswith('@@')):
+            out[path].append(line)
+    return {p: '\n'.join(ls) for p, ls in out.items()}
 
 
 def parse_numstat(text: str) -> dict:
@@ -216,8 +242,9 @@ def collect_from_git(base: Optional[str]):
     fixed = len(base_args) == 2
 
     def g(extra):
-        r = subprocess.run(['git', 'diff', '--no-color', '--no-renames'] + extra + base_args + ['--'],
-                            cwd=cwd, capture_output=True, text=True)
+        r = subprocess.run(['git', '-c', 'core.quotepath=off', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false',
+                            'diff', '--no-color', '--no-ext-diff', '--no-renames'] + extra + base_args + ['--'],
+                            cwd=cwd, capture_output=True, text=True, errors='replace')
         if r.returncode:
             repo_error(f'git diff failed: {r.stderr.strip()}')
         return r.stdout
@@ -251,12 +278,15 @@ def collect_from_git(base: Optional[str]):
 
     changes = build_file_changes(numstat_text, namestatus_text, patch_text,
                                   lambda path: ref_lines(base_args[0], path), new_lines_fn, size_fn)
+    patches = split_patches(g([]))
+    for fc in changes:
+        fc.patch = patches.get(fc.path, '')
     if fixed:
         return changes, base_args
 
     # untracked new files never show up in `git diff`
     tracked = {fc.path for fc in changes}
-    st = subprocess.run(['git', 'status', '--porcelain=v1', '--untracked-files=all'],
+    st = subprocess.run(['git', '-c', 'core.quotepath=off', 'status', '--porcelain=v1', '--untracked-files=all'],
                          cwd=cwd, capture_output=True, text=True).stdout
     for line in st.splitlines():
         if not line.startswith('?? '):
@@ -280,7 +310,8 @@ def collect_from_git(base: Optional[str]):
             raw_lines.pop()
         added_lines = [(i + 1, l) for i, l in enumerate(raw_lines)]
         changes.append(FileChange(path=path, status='new', added=len(raw_lines),
-                                   added_lines=added_lines, new_total_lines=len(raw_lines), size_bytes=size))
+                                   added_lines=added_lines, new_total_lines=len(raw_lines), size_bytes=size,
+                                   patch=f'@@ -0,0 +1,{len(raw_lines)} @@\n' + '\n'.join('+' + l for l in raw_lines)))
     return changes, base_args
 
 
@@ -435,7 +466,41 @@ def group_by_directory(changes: List[FileChange]) -> dict:
     return groups
 
 
+# --------------------------------------------------------------- suspects --
+
+def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional[str] = None):
+    """-> (rows sorted by score, cut). A row is flagged when its score is above the cut fitted on dev data."""
+    weights = suspicion.load_weights()
+    free = suspicion.score_files(
+        [(fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines]) for fc in changes],
+        request, weights)
+    judged = suspicion.parse_judged(judged_text, [fc.path for fc in changes]) if judged_text is not None else None
+    cut = weights['cut_judged' if judged else 'cut_free']
+    rows = []
+    for fc, (p, why) in zip(changes, free):
+        if judged:
+            p = suspicion.blend(judged[fc.path], p, weights)
+        rows.append({'path': fc.path, 'score': round(p, 3), 'flagged': p > cut, 'why': why})
+    return sorted(rows, key=lambda r: (-r['score'], r['path'])), cut
+
+
+def model_prompt(changes: List[FileChange], request: str) -> str:
+    status = {'new': 'added', 'deleted': 'removed'}
+    return suspicion.judge_prompt(request, [], [
+        (fc.path, f'{status.get(fc.status, fc.status)}, +{fc.added} -{fc.removed}', fc.patch) for fc in changes])
+
+
 # ---------------------------------------------------------------- render --
+
+def render_suspects(rows, cut) -> str:
+    n = sum(r['flagged'] for r in rows)
+    lines = [f'LOOK HERE FIRST ({n} of {len(rows)} files above the line at {cut:.2f})']
+    for r in rows:
+        if r['flagged'] or r in rows[:3]:
+            lines.append(f"  {'>>' if r['flagged'] else '  '} {r['score']:.2f}  {printable(r['path'])}"
+                         + (f"  ({', '.join(r['why'])})" if r['why'] else ''))
+    return '\n'.join(lines)
+
 
 def render_text(changes: List[FileChange], flags: List[Flag], base_args: List[str]) -> str:
     lines = []
@@ -448,7 +513,7 @@ def render_text(changes: List[FileChange], flags: List[Flag], base_args: List[st
     status_label = {'new': 'NEW', 'modified': 'MODIFIED', 'deleted': 'DELETED'}
     for fc in sorted(changes, key=lambda f: f.path):
         churn = "(binary)" if fc.binary else f"(+{fc.added} / -{fc.removed})"
-        lines.append(f"{status_label.get(fc.status, fc.status.upper()):9s} {fc.path:<42s} {churn}")
+        lines.append(f"{status_label.get(fc.status, fc.status.upper()):9s} {printable(fc.path):<42s} {churn}")
     if not changes:
         lines.append("  (no changes)")
     lines.append("")
@@ -458,7 +523,7 @@ def render_text(changes: List[FileChange], flags: List[Flag], base_args: List[st
         n = len(members)
         a = sum(m.added for m in members)
         r = sum(m.removed for m in members)
-        lines.append(f"  {group:<24s} {n} file{'s' if n != 1 else ''}  (+{a} / -{r})")
+        lines.append(f"  {printable(group):<24s} {n} file{'s' if n != 1 else ''}  (+{a} / -{r})")
     lines.append("")
     counts = {'high': 0, 'medium': 0, 'low': 0}
     for f in flags:
@@ -466,7 +531,7 @@ def render_text(changes: List[FileChange], flags: List[Flag], base_args: List[st
     lines.append(f"RED FLAGS ({counts['high']} high, {counts['medium']} medium, {counts['low']} low)")
     for f in sorted(flags, key=lambda f: (-SEVERITY_ORDER[f.severity], f.file, f.line or 0)):
         loc = f"{f.file}:{f.line}" if f.line is not None else f.file
-        lines.append(f"  [{f.severity.upper():6s}] {f.type:26s} {loc:<44s} {f.detail}")
+        lines.append(f"  [{f.severity.upper():6s}] {f.type:26s} {printable(loc):<44s} {printable(f.detail)}")
     if not flags:
         lines.append("  (none)")
     return "\n".join(lines)
@@ -636,22 +701,56 @@ def main(argv=None) -> int:
                                     'unstaged changes). Pass two space-separated refs, e.g. --base "main HEAD", '
                                     'to diff two fixed commits with no working-tree changes included.')
     ap.add_argument('--json', action='store_true', help='emit machine-readable JSON instead of the text report')
-    ap.add_argument('--fail-on', choices=['low', 'medium', 'high'], default='high',
-                     help="exit 1 when a flag at or above this severity is present (default: high)")
+    ap.add_argument('--fail-on', choices=['low', 'medium', 'high', 'suspect'], default='high',
+                     help="exit 1 when a flag at or above this severity is present (default: high), or, with "
+                          "suspect, when a file is ranked above the line (needs --request)")
+    ap.add_argument('--request', metavar='FILE', help='text file with what was asked ("-" for stdin): ranks the files')
+    ap.add_argument('--prompt', action='store_true', help='print the question for a model and exit (needs --request)')
+    ap.add_argument('--judged', metavar='FILE', help='JSON answer of the model to --prompt, mixed into the ranking')
     ap.add_argument('--selftest', action='store_true', help='run built-in self-checks and exit (no repo needed)')
     args = ap.parse_args(argv)
 
     if args.selftest:
         return 0 if selftest() else 1
 
+    if not args.request and (args.prompt or args.judged or args.fail_on == 'suspect'):
+        ap.error('--prompt, --judged and --fail-on suspect need --request')
+    request = judged = None
+    try:
+        if args.request:
+            request = sys.stdin.read() if args.request == '-' else open(args.request, encoding='utf-8').read()
+            if not request.strip():
+                ap.error('the request is empty')
+        if args.judged:
+            judged = open(args.judged, encoding='utf-8').read()
+    except (OSError, UnicodeDecodeError) as e:
+        ap.error(str(e))
+
     changes, base_args = collect_from_git(args.base)
+    if args.prompt:
+        print(''.join(c if c.isprintable() or c in '\n\t' else ' ' for c in
+                      suspicion.JUDGE + '\n\n' + model_prompt(changes, request)))
+        return 0
     flags = run_detectors(changes)
+    suspects = None
+    if request:
+        try:
+            suspects, cut = rank_suspects(changes, request, judged)
+        except ValueError as e:
+            ap.error(printable(e))
 
     if args.json:
-        print(json.dumps(to_json(changes, flags, base_args), indent=2))
+        data = to_json(changes, flags, base_args)
+        if suspects is not None:
+            data['suspects'] = suspects
+        print(json.dumps(data, indent=2))
     else:
+        if suspects is not None:
+            print(render_suspects(suspects, cut) + '\n')
         print(render_text(changes, flags, base_args))
 
+    if args.fail_on == 'suspect':
+        return 1 if any(r['flagged'] for r in suspects) else 0
     worst = max((SEVERITY_ORDER[f.severity] for f in flags), default=-1)
     return 1 if worst >= SEVERITY_ORDER[args.fail_on] else 0
 
