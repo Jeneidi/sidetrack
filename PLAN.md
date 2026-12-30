@@ -49,3 +49,38 @@ that, this test is spent and a new one is needed.
 
 **Cost.** Claude Haiku 5.5 for the methods, Claude Sonnet 5.6 and Haiku as comment readers. Cap $15
 at list price, $6.64 spent before the final test.
+
+---
+
+# First test: result, and why there is a second one
+
+242 pull requests, 192 repositories, 156 taken-out files. Catches at 5% false alarms:
+old script 14%, file type rule 26%, new free score 36%, old skill 43%, plain prompt 69%, sidetrack 69%.
+
+- The new free score beats the old script by 22 points (13 to 33) and the file type rule by 10 (4 to 18).
+- `sidetrack` beats the old skill by 27 points (4 to 37) on the planned measure, but that lead is
+  mostly an effect of the measure. The old skill gives three verdicts, not a score. At the false alarm
+  rate its own "out of scope" verdict had (8.1%), it catches 69% and `sidetrack` 71% (interval of the
+  difference -3 to +24). The new version ranks better. It does not judge clearly better.
+- `sidetrack` ties the plain prompt. The 35 line rubric gained 13 points on the dev half and nothing
+  here: it was fitted to the cases it was written from.
+
+That test is spent. Its cases were opened to look at the errors. Then:
+
+1. The rubric is dropped for the plain prompt.
+2. The free score is refitted on dev + extra + final (436 taken-out files instead of 280). More signals
+   and tree models were tried in cross-validation and gave nothing, so the signals stay the same.
+
+# Second test, written before it was built
+
+**Data.** Merged Copilot pull requests opened from 2026-04-20 to 2026-12-20, after the AIDev data
+ends, found through GitHub search, from repositories in none of the sets above. Same label rules, same
+two comment readers. Up to 100 cases and as many controls. Nothing from it has been opened.
+
+**Main measure.** `free` minus `flags`, new script against old script, no model in either: share of
+taken-out files caught at 5% false alarms. A win is a paired 95% interval above zero.
+**Also reported whatever it shows:** `free` minus `kinds` (strongest rival without a model) and
+`sidetrack` (plain + free) minus `plain` (strongest rival with a model), and the plain prompt next to
+the free score.
+
+**Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.

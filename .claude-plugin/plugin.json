@@ -1,8 +1,8 @@
 {
   "name": "sidetrack",
   "displayName": "sidetrack",
-  "version": "0.1.0",
-  "description": "Diffs what a coding agent actually changed against what you asked for, and flags possible out-of-scope edits before you accept it.",
+  "version": "0.2.0",
+  "description": "Ranks the files a coding agent changed by how likely a reviewer is to say they do not belong to what you asked for.",
   "author": {
     "name": "Mohammad Jeneidi"
   },

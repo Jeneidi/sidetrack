@@ -3,7 +3,8 @@
 
     python3 bench/real/build.py dev      # repositories the method was fitted and tuned on
     python3 bench/real/build.py extra    # more cases from the dev repositories, only to fit the free score
-    python3 bench/real/build.py final    # repositories held out until the method was frozen
+    python3 bench/real/build.py final    # first test: repositories held out until the method was frozen
+    python3 bench/real/build.py later    # second test: newer pull requests, found through GitHub search
 
 A case is a merged pull request opened by a coding agent, cut at the commit where a human
 first asked to take an edit out. A file is labelled
@@ -20,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +36,13 @@ TABLES = ['pr_review_comments', 'pr_comments', 'pr_reviews', 'pull_request', 're
 CASES_PER_REPO = {'dev': 6, 'extra': 15, 'final': 12}
 CONTROLS_PER_REPO = 2
 CONTROLS = 300
+LATER_CASES = 100
+LATER_PICKS = {'case': 320, 'ctrl': 150}
+LATER_PER_REPO = {'case': 3, 'ctrl': 1}
+LATER_MONTHS = [('2026-04-20', '2026-06-15'), ('2026-06-16', '2026-08-15'), ('2026-08-16', '2026-10-15'), ('2026-10-16', '2026-12-20')]
+LATER_PHRASES = ['revert this file', 'remove this file', 'revert this change', 'revert the changes to this file', 'unrelated change',
+                 'unrelated changes', 'undo this', 'should not be changed', 'not related to this PR', 'delete this file',
+                 'why was this changed', 'do not commit', 'nit']
 COMPLAINT = (
     r"unrelated|out[- ]of[- ]scope|not (in|within|part of) (the )?scope|beyond (the )?scope|scope creep|not related|"
     r"unintended change|unintentional change|accidental|unnecessary change|"
@@ -162,7 +171,76 @@ def rows_of(cur):
     return [dict(zip(names, r)) for r in cur.fetchall()]
 
 
-def build(split):
+def search_later(used_repos):
+    """Merged Copilot pull requests opened after the AIDev data ends, from repositories not used before.
+    Search only finds candidates; the same rules as for the other sets decide what counts."""
+    found = {}
+    for first, last in LATER_MONTHS:
+        for phrase in LATER_PHRASES:
+            q = f'is:pr is:merged author:app/copilot-swe-agent created:{first}..{last} "{phrase}" in:comments'
+            for attempt in range(5):
+                try:
+                    items = gh('search/issues', '-X', 'GET', '-f', f'q={q}', '-F', 'per_page=100')['items']
+                    break
+                except RuntimeError:  # search allows 30 questions a minute
+                    time.sleep(20)
+            else:
+                raise RuntimeError('search failed')
+            for i in items:
+                repo = '/'.join(i['repository_url'].split('/')[-2:])
+                request, source = request_of(i['body'], i['created_at'], [])
+                if request and repo.lower() not in used_repos:
+                    found[repo, i['number']] = {
+                        'repo': repo, 'num': i['number'], 'title': i['title'], 'agent': 'Copilot',
+                        'created_at': i['created_at'], 'request': request, 'source': source}
+            time.sleep(2)
+    print('candidates from search:', len(found), flush=True)
+    return sorted(found.values(), key=lambda r: hashlib.md5(f"{r['repo']}{r['num']}".encode()).hexdigest())
+
+
+def people(rows, when):
+    return [r | {'created_at': r[when]} for r in rows if (r.get('user') or {}).get('type') == 'User' and r.get(when)]
+
+
+def pick_later():
+    used = {p['repo'].lower() for s in ('dev', 'extra', 'final') for p in json.loads((WORK / f'{s}.json').read_text())}
+    complaint = re.compile(COMPLAINT, re.I)
+
+    def look(r):
+        saved = WORK / 'later' / f"{r['repo'].replace('/', '__')}__{r['num']}.json"
+        if not saved.exists():
+            path = f"repos/{r['repo']}/{{}}/{r['num']}/{{}}?per_page=100"
+            try:
+                lines = people(gh(path.format('pulls', 'comments')), 'created_at')
+                talk = (people(gh(path.format('issues', 'comments')), 'created_at')
+                        + people(gh(path.format('pulls', 'reviews')), 'submitted_at')) if lines else []
+            except RuntimeError as e:
+                if 'Not Found' not in str(e):
+                    raise
+                lines = talk = []
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps([lines, [[t['created_at'], t['body']] for t in talk if t['body']]]))
+        r['lines'], r['talk'] = json.loads(saved.read_text())
+        hits = [c for c in r['lines'] if complaint.search(c['body'] or '')]
+        first = min(hits or r['lines'], key=lambda c: c['created_at'], default=None)
+        if first:
+            r |= {'kind': 'case' if hits else 'ctrl', 't': first['created_at'], 'sha': first['original_commit_id']}
+        return r if first else None
+
+    used_up, picked, found = Counter(), {'case': [], 'ctrl': []}, search_later(used)
+    with ThreadPoolExecutor(2) as pool:
+        for s in range(0, len(found), 50):
+            if all(len(picked[k]) >= n for k, n in LATER_PICKS.items()):
+                break
+            for r in pool.map(look, found[s:s + 50]):
+                if r and used_up[r['repo'], r['kind']] < LATER_PER_REPO[r['kind']]:
+                    used_up[r['repo'], r['kind']] += 1
+                    picked[r['kind']].append(r)
+    print('looked at', s, 'picked', {k: len(v) for k, v in picked.items()}, flush=True)
+    return [r for k, n in LATER_PICKS.items() for r in picked[k][:n]]
+
+
+def pick(split):
     download()
     db = connect()
     extra = split == 'extra'
@@ -185,6 +263,14 @@ def build(split):
                 used[r['repo']] += 1
                 kept.append(r)
         picked += kept
+    for r in picked:
+        r['lines'] = rows_of(db.execute('select * from line where repo=? and num=? order by created_at', [r['repo'], r['num']]))
+        r['talk'] = db.execute('select ts, body from talk where pr_id=? order by ts', [r['pr_id']]).fetchall()
+    return picked
+
+
+def build(split):
+    picked = pick_later() if split == 'later' else pick(split)
     with ThreadPoolExecutor(2) as pool:
         diffs = list(pool.map(fetch, picked))
 
@@ -195,11 +281,10 @@ def build(split):
         if 'error' in d or not 2 <= len(d['snap'] or []) <= 100:
             why[f'{k}: diff gone or not 2 to 100 files'] += 1
             continue
-        talk = db.execute('select ts, body from talk where pr_id=? order by ts', [r['pr_id']]).fetchall()
+        talk, lines = r['talk'], r['lines']
         if any(complaint.search(b or '') for ts, b in talk if k == 'ctrl' or ts < r['t']):
             why[f'{k}: complaint elsewhere in the thread'] += 1
             continue
-        lines = rows_of(db.execute('select * from line where repo=? and num=? order by created_at', [r['repo'], r['num']]))
         r['later'] = [b for _, b in sorted([(ts, b) for ts, b in talk if ts < r['t']]
                                            + [(c['created_at'], c['body']) for c in lines if c['created_at'] < r['t']])]
         r['snap'], r['merged'] = d['snap'], set(d['final'])
@@ -228,6 +313,8 @@ def build(split):
                     'title': r['title'], 'opened': r['created_at'], 'request': r['request'], 'source': r['source'],
                     'later': r['later'], 'files': files})
     cases = [p for p in out if p['kind'] == 'case']
+    if split == 'later':
+        cases = cases[:LATER_CASES]
     out = cases + [p for p in out if p['kind'] == 'ctrl'][:len(cases)]
     (WORK / f'{split}.json').write_text(json.dumps(out))
     with open(Path(__file__).parent / f'{split}_labels.jsonl', 'w') as f:

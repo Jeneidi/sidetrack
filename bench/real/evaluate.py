@@ -65,38 +65,50 @@ def bootstrap(y, a, b, repo, measure=catch, draws=10000, seed=7):
 
 
 def main(split):
-    sys.path.insert(0, str(HERE.parents[1] / 'scripts'))
-    import suspicion
-    weights = suspicion.load_weights()
+    # the first test keeps the cuts it was run with, the current ones ship with the tool
+    cuts = {'cut_free': .2778, 'cut_judged': .2977} if split == 'final' else json.loads(
+        (HERE.parents[1] / 'scripts' / 'weights.json').read_text())
     prs = read_labels(split)
     rows = [((p['id'], path), y, p['id'].split('#')[0], p['kind']) for p in prs for path, y in p['files'] if y is not None]
     key, y = [r[0] for r in rows], np.array([r[1] for r in rows], float)
     repo, kind = np.array([r[2] for r in rows]), np.array([r[3] for r in rows])
-    S = {m: np.array([read_scores(split, m)[k] for k in key]) for m in ('flags', 'kinds', 'plain', 'old', 'judge', 'free')
+    S = {m: np.array([read_scores(split, m)[k] for k in key]) for m in ('flags', 'kinds', 'free', 'plain', 'old', 'judge', 'sidetrack')
          if (HERE / f'{split}_{m}.jsonl').exists()}
-    if 'judge' in S and 'free' in S:
-        S['sidetrack'] = np.array([suspicion.blend(j, f, weights) for j, f in zip(S['judge'], S['free'])])
-        S['plain+free'] = np.array([suspicion.sigmoid(suspicion.logit(j) + suspicion.logit(f)) for j, f in zip(S['plain'], S['free'])])
     pairs = [('sidetrack', 'old'), ('sidetrack', 'plain'), ('sidetrack', 'judge'), ('sidetrack', 'free'), ('judge', 'plain'),
-             ('free', 'flags'), ('free', 'kinds'), ('sidetrack', 'plain+free')]
+             ('free', 'flags'), ('free', 'kinds')]
     out = {'pull requests': len(prs), 'cases': sum(p['kind'] == 'case' for p in prs), 'repositories': len(set(repo)),
            'files scored': len(y), 'taken out': int(y.sum()), 'kept': int((1 - y).sum()), 'methods': {}, 'differences': {}}
+    cases = [p['id'] for p in prs if p['kind'] == 'case']
+    ids, case_repo = np.array([k[0] for k in key]), np.array([c.split('#')[0] for c in cases])
+    first = {m: np.array([np.mean(y[ids == c][s[ids == c] == s[ids == c].max()]) for c in cases]) for m, s in S.items()}
     for m, s in S.items():
-        first = [np.mean(y[(q := np.array([k[0] == p['id'] for k in key]))][s[q] == s[q].max()]) for p in prs if p['kind'] == 'case']
         lo, hi = bootstrap(y, s, s, repo)[0]
-        out['methods'][m] = summary(y, s) | {'catch@5% 95%': [round(lo, 3), round(hi, 3)], 'first file right': round(float(np.mean(first)), 3)}
+        out['methods'][m] = summary(y, s) | {'catch@5% 95%': [round(lo, 3), round(hi, 3)], 'first file right': round(float(first[m].mean()), 3)}
     for a, b in pairs:
         if a in S and b in S:
             out['differences'][f'{a} - {b}'] = {
                 name: [round(f(y, S[a]) - f(y, S[b]), 3), *np.round(bootstrap(y, S[a], S[b], repo, f, d)[1], 3).tolist()]
                 for name, f, d in (('catch@5%', catch, 10000), ('AP', average_precision, 2000))}
-    for m, cut in (('free', weights['cut_free']), ('sidetrack', weights['cut_judged']), ('old', .75), ('flags', .5), ('plain', .499)):
+            mean = lambda _, v, w: float(np.average(v, weights=w))
+            out['differences'][f'{a} - {b}']['first file right'] = [
+                round(float((first[a] - first[b]).mean()), 3),
+                *np.round(bootstrap(np.ones(len(cases)), first[a], first[b], case_repo, mean)[1], 3).tolist()]
+    for m, cut in (('free', cuts['cut_free']), ('sidetrack', cuts['cut_judged']), ('old', .75), ('flags', .5), ('plain', .499)):
         if m in S:
             hit = S[m] > cut
             clean = [hit[[k[0] == p['id'] for k in key]].any() for p in prs if p['kind'] == 'ctrl']
             out['methods'][m]['at its own line'] = {
                 'caught': round(float(hit[y == 1].mean()), 3), 'kept files flagged': round(float(hit[y == 0].mean()), 3),
                 'precision in this mix': round(float(y[hit].mean()), 3), 'controls with a flag': round(float(np.mean(clean)), 3)}
+    if 'old' in S and 'sidetrack' in S:
+        # Added after the test: the old verdicts have only three levels, so also compare at the rate they really had.
+        rate = float((S['old'][y == 0] > .75).mean())
+
+        def at_old_rate(y, s, w=None):
+            return catch(y, s, w, at=rate)
+        out['at the false alarm rate of the old OUT OF SCOPE verdict'] = {
+            'kept files flagged': round(rate, 3), **{m: round(at_old_rate(y, S[m]), 3) for m in S},
+            'sidetrack - old': np.round(bootstrap(y, S['sidetrack'], S['old'], repo, at_old_rate)[1], 3).tolist()}
     (HERE / f'{split}_results.json').write_text(json.dumps(out, indent=1) + '\n')
     print(json.dumps(out, indent=1))
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit the free score and the blend on the dev repositories and write scripts/weights.json.
+"""Fit the free score and the blend on every pull request opened so far and write scripts/weights.json.
 Prints out-of-fold numbers (ten folds, whole repositories held out of each)."""
 import json
 from pathlib import Path
@@ -32,29 +32,27 @@ def model():
 
 
 def main():
-    X, y, repo, key, names = table(load('dev'))
+    X, y, repo, key, names = table(load('dev') + load('final'))
     X2, y2, repo2, _, _ = table(load('extra'))
-    for use_extra in (False, True):
-        free = np.zeros(len(y))
-        for train, test in GroupKFold(10).split(X, y, repo):
-            train = train[y[train] >= 0]
-            more = (y2 >= 0) & ~np.isin(repo2, repo[test]) & use_extra
-            fit = model().fit(np.r_[X[train], X2[more]], np.r_[y[train], y2[more]])
-            free[test] = fit.predict_proba(X[test])[:, 1]
-        print('free score, extra cases', use_extra, summary(y[y >= 0], free[y >= 0]))
+    free = np.zeros(len(y))
+    for train, test in GroupKFold(10).split(X, y, repo):
+        train = train[y[train] >= 0]
+        more = (y2 >= 0) & ~np.isin(repo2, repo[test])
+        fit = model().fit(np.r_[X[train], X2[more]], np.r_[y[train], y2[more]])
+        free[test] = fit.predict_proba(X[test])[:, 1]
+    print('free', summary(y[y >= 0], free[y >= 0]))
     ok = y >= 0
     fit = model().fit(np.r_[X[ok], X2[y2 >= 0]], np.r_[y[ok], y2[y2 >= 0]])
     scale, lr = fit[0], fit[1]
     logit = np.vectorize(suspicion.logit)
-    print('kinds', summary(y[ok], np.array([read_scores('dev', 'kinds')[k] for k in key])[ok]))
-    # only part of the dev controls were judged, to keep the model cost down
-    saved = read_scores('dev', 'judge')
+    # only part of the dev pull requests were judged, to keep the model cost down
+    saved = read_scores('dev', 'plain') | read_scores('final', 'plain')
     has = np.array([k in saved for k in key]) & ok
     judged = np.array([saved.get(k, 0.5) for k in key])
     Z = np.c_[logit(judged), logit(free)]
     mix = LogisticRegression(alpha=0.0, max_iter=5000).fit(Z[has], y[has])
     both = mix.predict_proba(Z)[:, 1]
-    for name, s in (('free', free), ('judge', judged), ('judge + free', both)):
+    for name, s in (('free', free), ('plain', judged), ('plain + free', both)):
         print('judged part:', name, summary(y[has], s[has]))
     kept = y == 0
     weights = {

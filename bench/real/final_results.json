@@ -36,6 +36,24 @@
    ],
    "first file right": 0.485
   },
+  "free": {
+   "catch@5%": 0.359,
+   "catch@10%": 0.513,
+   "AP": 0.419,
+   "n": 1717,
+   "taken out": 156,
+   "catch@5% 95%": [
+    0.257,
+    0.5
+   ],
+   "first file right": 0.653,
+   "at its own line": {
+    "caught": 0.327,
+    "kept files flagged": 0.043,
+    "precision in this mix": 0.432,
+    "controls with a flag": 0.273
+   }
+  },
   "plain": {
    "catch@5%": 0.692,
    "catch@10%": 0.756,
@@ -84,24 +102,6 @@
    ],
    "first file right": 0.831
   },
-  "free": {
-   "catch@5%": 0.359,
-   "catch@10%": 0.513,
-   "AP": 0.419,
-   "n": 1717,
-   "taken out": 156,
-   "catch@5% 95%": [
-    0.257,
-    0.5
-   ],
-   "first file right": 0.653,
-   "at its own line": {
-    "caught": 0.327,
-    "kept files flagged": 0.043,
-    "precision in this mix": 0.432,
-    "controls with a flag": 0.273
-   }
-  },
   "sidetrack": {
    "catch@5%": 0.692,
    "catch@10%": 0.744,
@@ -119,18 +119,6 @@
     "precision in this mix": 0.607,
     "controls with a flag": 0.215
    }
-  },
-  "plain+free": {
-   "catch@5%": 0.673,
-   "catch@10%": 0.801,
-   "AP": 0.645,
-   "n": 1717,
-   "taken out": 156,
-   "catch@5% 95%": [
-    0.541,
-    0.774
-   ],
-   "first file right": 0.818
   }
  },
  "differences": {
@@ -144,6 +132,11 @@
     0.264,
     0.161,
     0.373
+   ],
+   "first file right": [
+    0.104,
+    0.049,
+    0.165
    ]
   },
   "sidetrack - plain": {
@@ -156,6 +149,11 @@
     0.028,
     -0.098,
     0.178
+   ],
+   "first file right": [
+    0.029,
+    -0.027,
+    0.089
    ]
   },
   "sidetrack - judge": {
@@ -168,6 +166,11 @@
     0.072,
     -0.017,
     0.168
+   ],
+   "first file right": [
+    0.021,
+    -0.009,
+    0.057
    ]
   },
   "sidetrack - free": {
@@ -180,6 +183,11 @@
     0.207,
     0.13,
     0.282
+   ],
+   "first file right": [
+    0.198,
+    0.112,
+    0.294
    ]
   },
   "judge - plain": {
@@ -192,6 +200,11 @@
     -0.044,
     -0.114,
     0.04
+   ],
+   "first file right": [
+    0.008,
+    -0.04,
+    0.059
    ]
   },
   "free - flags": {
@@ -204,6 +217,11 @@
     0.306,
     0.216,
     0.4
+   ],
+   "first file right": [
+    0.281,
+    0.19,
+    0.371
    ]
   },
   "free - kinds": {
@@ -216,19 +234,26 @@
     0.211,
     0.158,
     0.268
-   ]
-  },
-  "sidetrack - plain+free": {
-   "catch@5%": [
-    0.019,
-    -0.077,
-    0.059
    ],
-   "AP": [
-    -0.018,
-    -0.06,
-    0.035
+   "first file right": [
+    0.168,
+    0.09,
+    0.246
    ]
   }
+ },
+ "at the false alarm rate of the old OUT OF SCOPE verdict": {
+  "kept files flagged": 0.081,
+  "flags": 0.194,
+  "kinds": 0.287,
+  "free": 0.468,
+  "plain": 0.718,
+  "old": 0.692,
+  "judge": 0.72,
+  "sidetrack": 0.705,
+  "sidetrack - old": [
+   -0.032,
+   0.24
+  ]
  }
 }
