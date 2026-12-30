@@ -69,9 +69,9 @@ def main(split):
     cuts = {'cut_free': .2778, 'cut_judged': .2977} if split == 'final' else json.loads(
         (HERE.parents[1] / 'scripts' / 'weights.json').read_text())
     prs = read_labels(split)
-    rows = [((p['id'], path), y, p['id'].split('#')[0], p['kind']) for p in prs for path, y in p['files'] if y is not None]
+    rows = [((p['id'], path), y, p['id'].split('#')[0]) for p in prs for path, y in p['files'] if y is not None]
     key, y = [r[0] for r in rows], np.array([r[1] for r in rows], float)
-    repo, kind = np.array([r[2] for r in rows]), np.array([r[3] for r in rows])
+    repo = np.array([r[2] for r in rows])
     S = {m: np.array([read_scores(split, m)[k] for k in key]) for m in ('flags', 'kinds', 'free', 'plain', 'old', 'judge', 'sidetrack')
          if (HERE / f'{split}_{m}.jsonl').exists()}
     pairs = [('sidetrack', 'old'), ('sidetrack', 'plain'), ('sidetrack', 'judge'), ('sidetrack', 'free'), ('judge', 'plain'),
