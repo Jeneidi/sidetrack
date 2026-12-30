@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Score every file of a set with one method and save it: python3 bench/real/run.py final flags kinds plain old judge
+"""Score every file of a set with one method and save it: python3 bench/real/run.py final flags kinds free plain old judge
 
 flags  the old tool: any red flag from scope_report.py
 kinds  a rule with no model and no request: lockfile, ignore file, toolchain pin, build output or new write-up
+free   the new score in scripts/suspicion.py, no model
 plain  Claude Haiku with a plain prompt: request + diff, which files are out of scope, score 0 to 100
 old    Claude Haiku with the old SKILL.md, the old script report and the same diff
 judge  Claude Haiku with the new rubric (scripts/suspicion.py)
@@ -14,7 +15,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from data import STATUS, load, prompt, suspicion, tool_files
+from data import STATUS, load, prompt, request, suspicion, tool_files
 from model import ask, first_json, spent
 import scope_report as sr
 
@@ -58,6 +59,9 @@ def score(method, pr):
         rows = suspicion.features(tool_files(pr), pr['request'])
         return {p: float(suspicion.file_kind(p) in ('lockfile', 'ignore', 'pin', 'dropping') or x['new_note'] > 0)
                 for p, x in zip(paths, rows)}
+    if method == 'free':
+        rows = suspicion.score_files(tool_files(pr), request(pr), suspicion.load_weights())
+        return {p: round(s, 5) for p, (s, _) in zip(paths, rows)}
     if method == 'old':
         changes, flags = old_report(pr)
         q = prompt(pr).replace('\n\nDIFF:\n', '\n\nSCRIPT REPORT:\n' + sr.render_text(changes, flags, ['base', pr['sha'][:10]]) + '\n\nDIFF:\n', 1)

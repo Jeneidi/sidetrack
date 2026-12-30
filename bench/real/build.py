@@ -25,8 +25,6 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import duckdb
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model import WORK, ask, first_json  # noqa: E402
 
@@ -70,6 +68,7 @@ def download():
 
 
 def connect():
+    import duckdb
     db = duckdb.connect(str(WORK / 'aidev.db'))
     db.execute("set memory_limit='3GB'; set threads=2")
     if db.execute("select count(*) from information_schema.tables where table_name='talk'").fetchall()[0][0]:
