@@ -267,6 +267,7 @@ def build_mixed(db, part):
             for me, other, mine, theirs in ((a, b, got[0], fb), (b, a, got[1], fa)):
                 both = [(f, 0) for f in mine if f['filename'] not in theirs] + [
                     (f, 1) for f in (got[1] if me is a else got[0]) if f['filename'] not in (fa if me is a else fb)]
+                both = list({f['filename']: (f, y) for f, y in both}.values())  # GitHub can list one path twice
                 both.sort(key=lambda x: x[0]['filename'])  # the order must not give the answer away
                 rows.append({'id': f"{repo}#{me['num']}+{other['num']}", 'repo': repo, 'kind': 'case', 'agent': me['agent'],
                              'sha': None, 'request': me['request'], 'source': me['source'], 'files': [file_row(f, y) for f, y in both]})

@@ -5,7 +5,7 @@ flags      the old script: any red flag from scope_report.py
 kinds      a rule with no model and no request: lockfile, ignore file, toolchain pin, build output or new write-up
 words      a keyword search with the request (BM25): the worse a file matches, the higher its score
 norequest  the new score with an empty request
-free       the new score in scripts/suspicion.py, no model
+free       the new score in scripts/suspicion.py, no model, without the "do not touch" rules (limits.py tests those)
 plain      Claude Haiku with a plain prompt (scripts/suspicion.py): request + diff, score 0 to 100 per file
 sidetrack  plain and free mixed, from their saved scores
 old        Claude Haiku with the old SKILL.md, the old script report and the same diff
@@ -66,7 +66,7 @@ def score(method, pr):
     if method == 'words':
         return {p: round(1 - x['fits_request'], 5) for p, x in zip(paths, suspicion.relevance(tool_files(pr), pr['request']))}
     if method in ('free', 'norequest'):
-        rows = suspicion.score_files(tool_files(pr), pr['request'] if method == 'free' else '', suspicion.load_weights())
+        rows = suspicion.score_files(tool_files(pr), pr['request'] if method == 'free' else '', suspicion.load_weights(), rules=False)
         return {p: round(s, 5) for p, (s, _) in zip(paths, rows)}
     if method == 'old':
         changes, flags = old_report(pr)

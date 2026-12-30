@@ -129,12 +129,14 @@ def main(split):
                        *np.round(bootstrap(y[part], sa, sb, repo[part], average_precision, order_draws)[1], 3).tolist()],
                 'right order': [round(float(va.mean()), 3), round(float(vb.mean()), 3), round(float((va - vb).mean()), 3),
                                 *np.round(bootstrap(np.ones(len(va)), va, vb, r, mean, order_draws)[1], 3).tolist()]}
-    for m, cut in (('free', cuts['cut_free']), ('sidetrack', cuts['cut_judged']), ('old', .75), ('flags', .5), ('plain', .499)):
+    for m, cut, name in (('free', cuts['cut_free'], 'at its own line'), ('sidetrack', cuts['cut_judged'], 'at its own line'), ('old', .75, 'at its own line'),
+                         ('flags', .5, 'at its own line'), ('plain', .499, 'at its own line'),
+                         ('free', cuts['strict_free'], 'at the strict line'), ('sidetrack', cuts['strict_judged'], 'at the strict line')):
         if m in S:
             part = ~np.isnan(S[m])
             hit = S[m] > cut
             clean = {p['id'] for p in prs if p['kind'] == 'ctrl'} & set(ids[part])
-            out['methods'][m]['at its own line'] = {
+            out['methods'][m][name] = {
                 'caught': round(float(hit[part & (y == 1)].mean()), 3), 'files that belong marked': round(float(hit[part & (y == 0)].mean()), 3)} | (
                 {'clean pull requests with a mark': round(float(np.mean([hit[ids == i].any() for i in clean])), 3)} if clean else {})
     if 'old' in S:

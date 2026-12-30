@@ -183,3 +183,35 @@ test is easier than the fitting sets, so only compare methods inside one test.
 
 After scoring, the AI agent that built this read the comments behind the 139 files. About 130 plainly ask to take the file out,
 the others are arguable. No label was changed. No person has checked the labels.
+
+# Round four: the "do not touch" rules, plan written before the test was built
+
+**Weak point found in review.** The rule added in round three took every file name after "do not change" or the word "leave". So
+"Don't touch anything except src/parser.py" marked `src/parser.py`, "do not touch the LICENSE" marked nothing, and no model could
+correct it. Neither test of round three had a file it matched, so the numbers above did not show it.
+
+**What changed.** `limits()` in `scripts/suspicion.py` reads a sentence only when it is an order to the agent and its object is clearly a
+file, a folder or a kind of file. It knows "except", "only", "nothing else", full paths, folders, lists and names without an ending. What it does
+not understand decides nothing. A model's answer is mixed in again, so it can correct a mark, but the reason stays in the report.
+
+**The two tests of round three are not used again.** Their methods are scored without these rules (`rules=False`), and the saved scores must
+come out byte for byte the same. How many of their files the rules would change is reported, whatever it is.
+
+**Data.** Requests of merged agent pull requests in AIDev that sound like they set a limit. Rows, readers and labels are described in
+`bench/real/limits.py`. Development: 272 requests in the `dev` half of the repositories, all read one by one
+(old rule: 15 of its 51 marks right. New rules: 71 of 71, but they were written on these. They find 25% of the off limits files in the random part).
+That sample was drawn with a slightly narrower filter than the script has now.
+
+**Test, `limits_test`.** The held-out half of the repositories, 240 requests at random plus every other request where the old or the new rules mark a file, at
+most 2 per repository in each part. No request of this half was opened, only counts were seen (2,734 requests, 858 repositories before the last filter).
+
+**Main measure.** The share of marks that are right, new minus old, on all of these requests. A win needs the 95% interval (5,000 draws
+of whole repositories) above zero, and at least 85% of the new marks right. The share of off limits files found in the random part is reported whatever it is.
+The readers are two models, so a plain model prompt cannot be a fair rival here. No person checks the labels.
+
+**Strict line.** `--fail-on strict` uses the line that leaves at most 10% of the clean pull requests in the fitting data with a mark. Set in
+`train.py`, not on a test. The trees and the usual lines come out the same as before. What it does on test 1 is reported whatever it is.
+
+**Small fix.** One repository listed a file twice, so 2 of the 4,358 rows of test 2 share one saved score. `build2.py` now keeps one. The saved test is left as it was.
+
+**Cost.** At most $5 for the readers. Development cost $3.38.

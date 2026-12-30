@@ -19,6 +19,9 @@ WEIGHT = {'mixed_fit': .05, 'swapped': .05}
 JUDGED = ('dev', 'final', 'second', 'named_fit', 'mixed_fit')  # sets with some saved model answers
 
 
+STRICT = .10  # the strict line: at most this share of the clean pull requests gets a mark
+
+
 def sets():
     for s in (*REVIEWED, 'mixed_fit'):
         for p in load(s):
@@ -69,6 +72,7 @@ def main():
     seen = ~mixed & ~swapped & (part != 'extra')  # extra has cases only
     cut = float(np.quantile(free[seen & (y == 0)], .95))
     asked = X[:, names.index('asked_by_name')] > 0
+    clean = {p['id'] for s in ('dev', 'final', 'second') for p in load(s) if p['kind'] == 'ctrl'}
     for name, m in (('named in the request', asked), ('other files', ~asked)):
         print(name, 'taken out by a reviewer:', int((y[m & ~mixed & ~swapped] == 1).sum()), 'of', int((m & ~mixed & ~swapped & ok).sum()))
     free[asked] = np.minimum(free[asked], cut / 2)
@@ -78,6 +82,11 @@ def main():
             print(name, how, summary(y[m], s[m]), 'right order', round(inside(y[m], s[m], ids[m]), 3))
     for name, m in (('own', swapped & (y == 0)), ('another', swapped & (y == 1))):
         print(f'a pull request with {name} request: files marked', round(float((free[m] > cut).mean()), 3))
+
+    def strict(scores, m):
+        """The line that leaves at most a tenth of the clean pull requests in m with a mark."""
+        worst = np.array([scores[m & (ids == i)].max() for i in sorted(clean) if (m & (ids == i)).any()])
+        return round(float(np.quantile(worst, 1 - STRICT)), 4)
     logit = np.vectorize(suspicion.logit)
     saved = {}
     for s in JUDGED:
@@ -99,6 +108,8 @@ def main():
         'blend': [round(float(v), 4) for v in (*mix.coef_[0], mix.intercept_[0])],
         'cut_free': round(cut, 4),
         'cut_judged': round(float(np.quantile(both[has & seen & (y == 0)], .95)), 4),
+        'strict_free': strict(free, seen & ok),
+        'strict_judged': strict(both, has & seen),
     }
     out = Path(suspicion.WEIGHTS_FILE)
     out.write_text('{' + ',\n'.join(f'"{k}": {json.dumps(v, separators=(",", ":"))}' for k, v in weights.items()) + '}\n')

@@ -486,19 +486,19 @@ def group_by_directory(changes: List[FileChange]) -> dict:
 # --------------------------------------------------------------- suspects --
 
 def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional[str] = None):
-    """-> (rows sorted by score, cut). A row is flagged when its score is above the cut fitted on dev data."""
+    """-> (rows sorted by score, cut). flagged and strict: the score is above the usual or the strict line, both fitted in bench/real/train.py."""
     weights = suspicion.load_weights()
     # GitHub leaves such large patches out, so the fitting data never had their text. Same here.
     files = [(fc.path, fc.status, [], [], '') if fc.added + fc.removed > 3000 or len(fc.patch) > 95000 else
              (fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines], fc.patch) for fc in changes]
     free = suspicion.score_files(files, request, weights)
     judged = suspicion.parse_judged(judged_text, [fc.path for fc in changes]) if judged_text is not None else None
-    cut = weights['cut_judged' if judged else 'cut_free']
+    cut, strict = (weights[k + ('judged' if judged else 'free')] for k in ('cut_', 'strict_'))
     rows = []
     for fc, (p, why) in zip(changes, free):
-        if judged and why != [suspicion.FORBIDDEN]:  # a model cannot overrule the request
+        if judged:
             p = suspicion.blend(judged[fc.path], p, weights)
-        rows.append({'path': fc.path, 'score': round(p, 3), 'flagged': p > cut, 'why': why})
+        rows.append({'path': fc.path, 'score': round(p, 3), 'flagged': p > cut, 'strict': p > strict, 'why': why})
     return sorted(rows, key=lambda r: (-r['score'], r['path'])), cut
 
 
@@ -520,7 +520,8 @@ def render_suspects(rows, cut) -> str:
     n = sum(r['flagged'] for r in rows)
     lines = [f'LOOK HERE FIRST ({n} of {len(rows)} files above the line at {cut:.2f})']
     for r in rows:
-        if r['flagged'] or r in rows[:3]:
+        # what the request says stays in sight, also when a model scored the file low
+        if r['flagged'] or r in rows[:3] or r['why'][:1] in ([suspicion.FORBIDDEN], [suspicion.OUTSIDE]):
             lines.append(f"  {'>>' if r['flagged'] else '  '} {r['score']:.2f}  {printable(r['path'])}"
                          + (f"  ({', '.join(r['why'])})" if r['why'] else ''))
     return '\n'.join(lines)
@@ -725,9 +726,10 @@ def main(argv=None) -> int:
                                     'unstaged changes). Pass two space-separated refs, e.g. --base "main HEAD", '
                                     'to diff two fixed commits with no working-tree changes included.')
     ap.add_argument('--json', action='store_true', help='emit machine-readable JSON instead of the text report')
-    ap.add_argument('--fail-on', choices=['low', 'medium', 'high', 'suspect'], default='high',
+    ap.add_argument('--fail-on', choices=['low', 'medium', 'high', 'suspect', 'strict'], default='high',
                      help="exit 1 when a flag at or above this severity is present (default: high), or, with "
-                          "suspect, when a file is ranked above the line (needs --request)")
+                          "suspect, when a file is ranked above the line, or strict, above a higher line with fewer "
+                          "false alarms (both need --request)")
     ap.add_argument('--request', metavar='FILE', help='text file with what was asked ("-" for stdin): ranks the files')
     ap.add_argument('--prompt', action='store_true', help='print the question for a model and exit (needs --request)')
     ap.add_argument('--judged', metavar='FILE', help='JSON answer of the model to --prompt, mixed into the ranking')
@@ -737,8 +739,8 @@ def main(argv=None) -> int:
     if args.selftest:
         return 0 if selftest() else 1
 
-    if not args.request and (args.prompt or args.judged or args.fail_on == 'suspect'):
-        ap.error('--prompt, --judged and --fail-on suspect need --request')
+    if not args.request and (args.prompt or args.judged or args.fail_on in ('suspect', 'strict')):
+        ap.error('--prompt, --judged and --fail-on suspect or strict need --request')
     request = judged = None
     try:
         if args.request:
@@ -773,8 +775,8 @@ def main(argv=None) -> int:
             print(render_suspects(suspects, cut) + '\n')
         print(render_text(changes, flags, base_args))
 
-    if args.fail_on == 'suspect':
-        return 1 if any(r['flagged'] for r in suspects) else 0
+    if args.fail_on in ('suspect', 'strict'):
+        return 1 if any(r['flagged' if args.fail_on == 'suspect' else 'strict'] for r in suspects) else 0
     worst = max((SEVERITY_ORDER[f.severity] for f in flags), default=-1)
     return 1 if worst >= SEVERITY_ORDER[args.fail_on] else 0
 
