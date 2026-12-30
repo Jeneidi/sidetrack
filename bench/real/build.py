@@ -4,7 +4,7 @@
     python3 bench/real/build.py dev      # repositories the method was fitted and tuned on
     python3 bench/real/build.py extra    # more cases from the dev repositories, only to fit the free score
     python3 bench/real/build.py final    # first test: repositories held out until the method was frozen
-    python3 bench/real/build.py later    # second test: newer pull requests, found through GitHub search
+    python3 bench/real/build.py second   # second test: held-out repositories no other set has used
 
 A case is a merged pull request opened by a coding agent, cut at the commit where a human
 first asked to take an edit out. A file is labelled
@@ -33,15 +33,9 @@ from model import WORK, ask, first_json  # noqa: E402
 REVISION = '3fccb4d798f135825573f035c18aa7ab3241262a'
 HUB = f'https://huggingface.co/datasets/hao-li/AIDev/resolve/{REVISION}/'
 TABLES = ['pr_review_comments', 'pr_comments', 'pr_reviews', 'pull_request', 'related_issue', 'issue']
-CASES_PER_REPO = {'dev': 6, 'extra': 15, 'final': 12}
+CASES_PER_REPO = {'dev': 6, 'extra': 15, 'final': 12, 'second': 12}
 CONTROLS_PER_REPO = 2
 CONTROLS = 300
-LATER = '2026-04-20..2026-12-20'
-LATER_CASES = 100
-LATER_PICKS = {'case': 400, 'ctrl': 130}
-LATER_PER_REPO = {'case': 3, 'ctrl': 1}
-CLOSES = re.compile(r'(?:fix(?:es|ed)?|clos(?:es|ed?)|resolv(?:es|ed?))\s*:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/'
-                    r'|([\w.-]+/[\w.-]+)?#)(\d+)', re.I)
 COMPLAINT = (
     r"unrelated|out[- ]of[- ]scope|not (in|within|part of) (the )?scope|beyond (the )?scope|scope creep|not related|"
     r"unintended change|unintentional change|accidental|unnecessary change|"
@@ -174,114 +168,26 @@ def rows_of(cur):
     return [dict(zip(names, r)) for r in cur.fetchall()]
 
 
-def cached(name, make):
-    """Keep one JSON answer on disk, so a stopped run can go on."""
-    path = WORK / 'later' / f'{name}.json'
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(make()))
-    return json.loads(path.read_text())
-
-
-def people(rows, when):
-    return [r | {'created_at': r[when]} for r in rows if (r.get('user') or {}).get('type') == 'User' and r.get(when)]
-
-
-def later_pulls(repos):
-    """Merged Copilot pull requests of a few repositories, opened after the AIDev data ends."""
-    q = ' '.join(f'repo:{r}' for r in repos) + f' is:pr is:merged author:app/copilot-swe-agent created:{LATER}'
-    out = []
-    for page in (1, 2, 3):
-        time.sleep(2)  # search allows 30 questions a minute
-        try:
-            items = gh('search/issues', '-X', 'GET', '-f', f'q={q}', '-F', 'per_page=100', '-F', f'page={page}')['items']
-        except RuntimeError:  # one of the repositories is gone
-            return out if len(repos) == 1 else [x for r in repos for x in later_pulls([r])]
-        out += [{'repo': '/'.join(i['repository_url'].split('/')[-2:]), 'num': i['number'], 'title': i['title'],
-                 'body': i['body'] or '', 'created_at': i['created_at'], 'agent': 'Copilot'} for i in items]
-        if len(items) < 100:
-            break
-    return out
-
-
-def later_lines(repo):
-    """The newest 500 line comments of a repository, people only."""
-    out = []
-    for page in range(1, 6):
-        try:
-            rows = gh(f'repos/{repo}/pulls/comments?sort=created&direction=desc&since={LATER[:10]}T00:00:00Z&per_page=100&page={page}')
-        except RuntimeError:
-            break
-        out += [{k: c.get(k) for k in ('path', 'body', 'diff_hunk', 'original_commit_id', 'created_at')}
-                | {'num': int(c['pull_request_url'].rsplit('/', 1)[1])} for c in people(rows, 'created_at')]
-        if len(rows) < 100:
-            break
-    return out
-
-
-def pick_later():
-    """Repositories of the AIDev data that no set above used, with at least five Copilot pull requests there."""
-    used = {p['repo'].lower() for s in ('dev', 'extra', 'final') for p in json.loads((WORK / f'{s}.json').read_text())}
-    repos = [r for r, in connect().execute("""select repo from pr join repos using (repo) where agent='Copilot'
-        group by repo having count(*) >= 5 order by md5('later'||repo)""").fetchall() if r.lower() not in used]
-    groups = [repos[i:i + 5] for i in range(0, len(repos), 5)]
-    pulls = [p for i, g in enumerate(groups) for p in cached(f'pulls_{i}', lambda: later_pulls(g))]
-    pulls = [p | {'closes': [(a or b or p['repo'], n) for a, b, n in CLOSES.findall(p['body'])][:2]} for p in pulls]
-    pulls = [p for p in pulls if p['closes'] or request_of(p['body'], p['created_at'], [])[0]]
-    names = sorted({p['repo'] for p in pulls})
-    print('repositories', len(repos), 'pull requests with a request', len(pulls), 'in', len(names), flush=True)
-    with ThreadPoolExecutor(2) as pool:
-        lines = dict(zip(names, pool.map(lambda r: cached('lines_' + r.replace('/', '__'), lambda: later_lines(r)), names)))
-
-    complaint, used_up, picked = re.compile(COMPLAINT, re.I), Counter(), {'case': [], 'ctrl': []}
-    for r in sorted(pulls, key=lambda r: hashlib.md5(f"{r['repo']}{r['num']}".encode()).hexdigest()):
-        r['lines'] = sorted((c for c in lines[r['repo']] if c['num'] == r['num']), key=lambda c: c['created_at'])
-        hits = [c for c in r['lines'] if complaint.search(c['body'] or '')]
-        kind = 'case' if hits else 'ctrl'
-        if not r['lines'] or used_up[r['repo'], kind] >= LATER_PER_REPO[kind] or len(picked[kind]) >= LATER_PICKS[kind]:
-            continue
-        r |= {'kind': kind, 't': (hits or r['lines'])[0]['created_at'], 'sha': (hits or r['lines'])[0]['original_commit_id']}
-        used_up[r['repo'], kind] += 1
-        picked[kind].append(r)
-
-    def talk(r):
-        base = f"repos/{r['repo']}/{{}}/{r['num']}/{{}}?per_page=100"
-        rows = people(gh(base.format('issues', 'comments')), 'created_at') + people(gh(base.format('pulls', 'reviews')), 'submitted_at')
-        issues = []
-        for repo, n in r['closes']:
-            try:
-                issues.append(gh(f'repos/{repo}/issues/{n}'))
-            except RuntimeError:
-                pass
-        return [[[t['created_at'], t['body']] for t in rows if t['body']],
-                [[i['title'], i['body'], i['created_at']] for i in issues if 'pull_request' not in i]]
-
-    rows = picked['case'] + picked['ctrl']
-    print('picked', {k: len(v) for k, v in picked.items()}, flush=True)
-    with ThreadPoolExecutor(2) as pool:
-        for r, (said, issues) in zip(rows, pool.map(
-                lambda r: cached(f"talk_{r['repo'].replace('/', '__')}__{r['num']}", lambda: talk(r)), rows)):
-            r['talk'] = said
-            r['request'], r['source'] = request_of(r['body'], r['created_at'], issues)
-    return [r for r in rows if r['request']]
-
-
 def pick(split):
     download()
     db = connect()
-    extra = split == 'extra'
+    extra, second = split == 'extra', split == 'second'
     known = {p['id'] for p in json.loads((WORK / 'dev.json').read_text())} if extra else set()
+    used_repos = {p['repo'].lower() for s in ('dev', 'extra', 'final')
+                  for p in json.loads((WORK / f'{s}.json').read_text())} if second else set()
     picked = []
     for kind, per_repo, limit in (('case', CASES_PER_REPO[split], 10000), ('ctrl', CONTROLS_PER_REPO, CONTROLS)):
         if extra and kind == 'ctrl':
             continue
         rows = rows_of(db.execute("""select * from (select *, row_number() over (partition by repo order by md5(repo||num)) k
-            from pick where split=? and kind=?) order by k > ?, md5('s'||repo||num)""", ['dev' if extra else split, kind, per_repo]))
+            from pick where split=? and kind=?) order by k > ?, md5('s'||repo||num)""", ['dev' if extra else 'final' if second else split, kind, per_repo]))
         used, kept = Counter(), []
         for r in rows:
             issues = db.execute('select title, body, created_at from iss where pr_id=?', [r['pr_id']]).fetchall()
             r['request'], r['source'] = request_of(r['body'], r['created_at'], issues)
-            if extra and not r['request']:
+            if second and (r['request'] or r['repo'].lower() in used_repos):
+                continue
+            if (extra or second) and not r['request']:
                 r['request'], r['source'] = r['title'], 'title'
             if f"{r['repo']}#{r['num']}" in known:
                 continue
@@ -296,7 +202,7 @@ def pick(split):
 
 
 def build(split):
-    picked = pick_later() if split == 'later' else pick(split)
+    picked = pick(split)
     with ThreadPoolExecutor(2) as pool:
         diffs = list(pool.map(fetch, picked))
 
@@ -339,8 +245,6 @@ def build(split):
                     'title': r['title'], 'opened': r['created_at'], 'request': r['request'], 'source': r['source'],
                     'later': r['later'], 'files': files})
     cases = [p for p in out if p['kind'] == 'case']
-    if split == 'later':
-        cases = cases[:LATER_CASES]
     out = cases + [p for p in out if p['kind'] == 'ctrl'][:len(cases)]
     (WORK / f'{split}.json').write_text(json.dumps(out))
     with open(Path(__file__).parent / f'{split}_labels.jsonl', 'w') as f:

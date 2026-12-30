@@ -73,9 +73,14 @@ That test is spent. Its cases were opened to look at the errors. Then:
 
 # Second test, written before it was built
 
-**Data.** Merged agent pull requests opened from 2026-04-20 to 2026-12-20, after the AIDev data
-ends, from repositories in none of the sets above. Same label rules, same
-two comment readers. Up to 100 cases and as many controls. Nothing from it has been opened.
+**Data, first choice, given up.** Pull requests newer than the AIDev data. Search and then a pass over 1,047
+unused repositories (1,953 merged Copilot pull requests with a request) gave 2 cases and no confirmed label.
+Reviewers now rarely leave such line comments on them. Nothing was scored.
+
+**Data, used.** The held-out half of AIDev still has repositories that no set above used: those whose pull requests
+have no saved prompt and no linked issue. There the title is the only trace of the request, so this test is
+harder on anything that reads the request. Same label rules, same two comment readers, as many controls as
+cases. Only counts have been seen (282 candidates in 177 repositories, before labels).
 
 **Main measure.** `free` minus `flags`, new script against old script, no model in either: share of
 taken-out files caught at 5% false alarms. A win is a paired 95% interval above zero.
@@ -84,9 +89,3 @@ taken-out files caught at 5% false alarms. A win is a paired 95% interval above 
 the free score.
 
 **Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.
-
-**Changes to the search, before any scoring and with only counts seen.** Copilot now rarely keeps its prompt in
-the description, and GitHub search does not look inside line comments, so the first searches found 12 usable
-pull requests. Instead: all merged Copilot pull requests in that period from the AIDev repositories that
-no set above used and that have at least five Copilot pull requests there. The request is the prompt or the
-issue the pull request closes, as before. Complaints come from the newest 500 line comments of each repository.

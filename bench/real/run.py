@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score every file of a set with one method and save it: python3 bench/real/run.py later flags kinds free plain sidetrack
+"""Score every file of a set with one method and save it: python3 bench/real/run.py second flags kinds free plain sidetrack
 
 flags  the old script: any red flag from scope_report.py
 kinds  a rule with no model and no request: lockfile, ignore file, toolchain pin, build output or new write-up

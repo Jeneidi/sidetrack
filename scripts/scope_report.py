@@ -231,7 +231,7 @@ def resolve_base_args(base: Optional[str], cwd: str) -> List[str]:
 
 def collect_from_git(base: Optional[str]):
     def repo_error(message):
-        print(f'error: {message}', file=sys.stderr)
+        print(f'error: {printable(message)}', file=sys.stderr)
         sys.exit(2)
 
     root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
