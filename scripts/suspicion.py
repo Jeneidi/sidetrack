@@ -259,6 +259,9 @@ REASONS = {
 }
 
 
+FORBIDDEN = 'the request says to leave it alone'
+
+
 def load_weights():
     return json.loads(WEIGHTS_FILE.read_text())
 
@@ -288,7 +291,7 @@ def score_files(files, request, weights):
     names, usual, leave = weights['signals'], weights['usual'], told_to_leave(request)
     for f, x in zip(files, features(files, request)):
         if os.path.basename(f[0]).lower() in leave:
-            out.append((0.95, ['the request says to leave it alone']))
+            out.append((0.95, [FORBIDDEN]))
             continue
         row = [x[n] for n in names]
         z = tree_sum(row, weights)

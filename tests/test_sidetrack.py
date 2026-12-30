@@ -160,6 +160,10 @@ class SuspectTests(unittest.TestCase):
         self.assertLess(parser["app/parser.py"]["score"], sums["app/parser.py"]["score"])
         self.assertFalse(sums["go.sum"]["flagged"])
         self.assertTrue(scores("parse_date should ignore spaces. Do not touch go.sum")["go.sum"]["flagged"])
+        answer = Path(self.tmp.name) / "answer.json"
+        answer.write_text(json.dumps({"files": [{"path": p, "score": 0} for p in parser]}))
+        rows = json.loads(self.run_tool("--json", "--judged", str(answer)).stdout)["suspects"]
+        self.assertEqual([r["path"] for r in rows if r["flagged"]], ["go.sum"])  # the model cannot overrule the request
 
     def test_usage_errors(self):
         self.ask.write_text(" \n")

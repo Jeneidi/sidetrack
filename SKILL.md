@@ -46,8 +46,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/scope_report.py --request <request file> --j
 ```
 
 `LOOK HERE FIRST` puts the most suspicious files on top. `>>` marks files above the line, which was
-set on real pull requests so that about 1 in 20 good files crosses it. A file the request says to leave alone is always marked. Read the hunks of every
-marked file again. Exit 2 means the command failed: report the error and stop.
+set on real pull requests so that about 1 in 20 good files crosses it. A file the request says to leave
+alone is always marked. Read the hunks of every marked file again. Exit 2 means the command failed: report the error and stop.
 
 The mark is a reason to look, not a verdict. Then write one line for every file:
 
@@ -119,7 +119,6 @@ VERDICT: ACCEPT | ACCEPT WITH EDITS | REJECT AND SPLIT
 
 The flags do not know what was asked. The ranking knows the words of the request, not its meaning:
 a file the user wanted can rank high when the request shares no words with it, and a wrong edit deep in the
-right file ranks low. The line was
-set with Claude Haiku scores. Say what you think in the classification line, do not repeat the rank.
+right file ranks low. The line was set with Claude Haiku scores. Say what you think in the classification line, do not repeat the rank.
 
 See `README.md` for the test on real pull requests, the flag table and the limits.

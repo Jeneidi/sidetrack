@@ -496,7 +496,7 @@ def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional
     cut = weights['cut_judged' if judged else 'cut_free']
     rows = []
     for fc, (p, why) in zip(changes, free):
-        if judged:
+        if judged and why != [suspicion.FORBIDDEN]:  # a model cannot overrule the request
             p = suspicion.blend(judged[fc.path], p, weights)
         rows.append({'path': fc.path, 'score': round(p, 3), 'flagged': p > cut, 'why': why})
     return sorted(rows, key=lambda r: (-r['score'], r['path'])), cut

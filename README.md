@@ -138,7 +138,8 @@ marketplace, no separate install command. Skip that one `cp` if you only want th
    rare words in common, the same folder, one naming the other. A fix also touches files the request never mentions.
 3. It adds what kind of file each one is, and scores everything with 100 small decision trees (`scripts/weights.json`, plain
    Python). They were fitted on 796 files that reviewers had taken out, and on diffs shown with the right and with the wrong
-   request. A file the request names is never marked. A file it says not to touch always is.
+   request. Without a model, a file the request names is never marked. A file it says
+   not to touch always is, with or without a model (a plain rule, neither test had such a file).
 4. With `--judged`, the model's score and this score are mixed.
 5. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
 
