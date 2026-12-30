@@ -488,9 +488,10 @@ def group_by_directory(changes: List[FileChange]) -> dict:
 def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional[str] = None):
     """-> (rows sorted by score, cut). A row is flagged when its score is above the cut fitted on dev data."""
     weights = suspicion.load_weights()
-    free = suspicion.score_files(
-        [(fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines], fc.patch) for fc in changes],
-        request, weights)
+    # GitHub leaves such large patches out, so the fitting data never had their text. Same here.
+    files = [(fc.path, fc.status, [], [], '') if fc.added + fc.removed > 3000 or len(fc.patch) > 95000 else
+             (fc.path, fc.status, [t for _, t in fc.added_lines], [t for _, t in fc.removed_lines], fc.patch) for fc in changes]
+    free = suspicion.score_files(files, request, weights)
     judged = suspicion.parse_judged(judged_text, [fc.path for fc in changes]) if judged_text is not None else None
     cut = weights['cut_judged' if judged else 'cut_free']
     rows = []

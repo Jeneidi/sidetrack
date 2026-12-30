@@ -152,4 +152,34 @@ with a plain prompt, the strongest simple rival), `sidetrack` (plain + free) min
 clean pull requests with a mark, and repositories whose owner is in no fitting set. On test 2 the model is asked about the
 first 160 rows (80 mixes) to save cost.
 
-**Cost.** $15 at list price for this round, $1.25 spent so far. Rounds one and two cost $13.78.
+**Cost.** $15 at list price for this round, $1.78 spent before the tests. Rounds one and two cost $13.78.
+
+# Round three: result
+
+Frozen in `727a276`, then built and scored once. After the freeze one crash in `build2.py` was fixed (controls had no `sha`
+field) and one line was added to the results (the old skill at its own false alarm rate, marked as added later).
+
+**Test 1, real removals.** 250 pull requests (129 cases, 121 controls), 214 repositories, 139 taken-out files, 1,492 kept.
+
+- Main: `free` 66%, `kinds` 41%, difference 25 points (18 to 35). A win.
+- `free` with an empty request: 49%. The request is worth 17 points (10 to 27).
+- `flags` 16%, `words` 15%.
+- `plain` 72%. `free` minus `plain` is -5 points (-13 to 9).
+- `sidetrack` 73%, 2 points over `plain` (-2 to 12), not shown. Average precision 0.73 against 0.58, +0.15 (0.08 to 0.22).
+- The old Claude skill marked 11.2% of the kept files and caught 75%. At that rate `sidetrack` catches 80% (difference 1 to 23)
+  and `free` 73% (-10 to 18).
+- Clean pull requests with a mark: `free` 29%, `flags` 35%, `plain` 31%, `sidetrack` 21%.
+- 172 repositories whose owner is in no fitting set: `free` 67%, `kinds` 44%.
+
+**Test 2, mixed diffs.** 300 repositories, 600 diff and request pairs, 4,358 files.
+
+- Main: right order `free` 84%, `words` 80%, difference 4 points (2 to 6). A win.
+- `flags` and `free` with an empty request: exactly 50%, as they must.
+- 160 pairs with the model: `plain` 95%, `sidetrack` 96%. A model is clearly better than the script here. Two of the 160 answers
+  left out a file and count as 0.5.
+
+The numbers on test 1 are higher than in cross-validation for every method (the file type rule too, 41% against 31%). This
+test is easier than the fitting sets, so only compare methods inside one test.
+
+After scoring, the AI agent that built this read the comments behind the 139 files. About 130 plainly ask to take the file out,
+the others are arguable. No label was changed. No person has checked the labels.

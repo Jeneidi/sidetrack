@@ -1,7 +1,7 @@
 {
   "name": "sidetrack",
   "displayName": "sidetrack",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Ranks the files a coding agent changed by how likely a reviewer is to say they do not belong to what you asked for.",
   "author": {
     "name": "Mohammad Jeneidi"

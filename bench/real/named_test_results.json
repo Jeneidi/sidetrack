@@ -1,0 +1,392 @@
+{
+ "pull requests": 250,
+ "cases": 129,
+ "repositories": 214,
+ "files scored": 1631,
+ "do not belong": 139,
+ "belong": 1492,
+ "methods": {
+  "flags": {
+   "catch@5%": 0.161,
+   "catch@10%": 0.323,
+   "AP": 0.14,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.107,
+    0.246
+   ],
+   "right order": 0.641,
+   "right order 95%": [
+    0.584,
+    0.697
+   ],
+   "at its own line": {
+    "caught": 0.374,
+    "files that belong marked": 0.116,
+    "clean pull requests with a mark": 0.347
+   }
+  },
+  "kinds": {
+   "catch@5%": 0.41,
+   "catch@10%": 0.441,
+   "AP": 0.278,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.313,
+    0.51
+   ],
+   "right order": 0.69,
+   "right order 95%": [
+    0.636,
+    0.746
+   ]
+  },
+  "words": {
+   "catch@5%": 0.151,
+   "catch@10%": 0.302,
+   "AP": 0.146,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.083,
+    0.351
+   ],
+   "right order": 0.709,
+   "right order 95%": [
+    0.627,
+    0.784
+   ]
+  },
+  "norequest": {
+   "catch@5%": 0.489,
+   "catch@10%": 0.647,
+   "AP": 0.539,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.382,
+    0.596
+   ],
+   "right order": 0.783,
+   "right order 95%": [
+    0.708,
+    0.851
+   ]
+  },
+  "free": {
+   "catch@5%": 0.662,
+   "catch@10%": 0.719,
+   "AP": 0.658,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.568,
+    0.767
+   ],
+   "right order": 0.882,
+   "right order 95%": [
+    0.826,
+    0.933
+   ],
+   "at its own line": {
+    "caught": 0.662,
+    "files that belong marked": 0.044,
+    "clean pull requests with a mark": 0.289
+   }
+  },
+  "old": {
+   "catch@5%": 0.334,
+   "catch@10%": 0.668,
+   "AP": 0.326,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.249,
+    0.469
+   ],
+   "right order": 0.882,
+   "right order 95%": [
+    0.84,
+    0.921
+   ],
+   "at its own line": {
+    "caught": 0.748,
+    "files that belong marked": 0.112,
+    "clean pull requests with a mark": 0.314
+   }
+  },
+  "plain": {
+   "catch@5%": 0.716,
+   "catch@10%": 0.778,
+   "AP": 0.58,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.578,
+    0.802
+   ],
+   "right order": 0.918,
+   "right order 95%": [
+    0.874,
+    0.954
+   ],
+   "at its own line": {
+    "caught": 0.784,
+    "files that belong marked": 0.107,
+    "clean pull requests with a mark": 0.306
+   }
+  },
+  "sidetrack": {
+   "catch@5%": 0.734,
+   "catch@10%": 0.784,
+   "AP": 0.733,
+   "n": 1631,
+   "do not belong": 139,
+   "catch@5% 95%": [
+    0.646,
+    0.816
+   ],
+   "right order": 0.923,
+   "right order 95%": [
+    0.876,
+    0.965
+   ],
+   "at its own line": {
+    "caught": 0.734,
+    "files that belong marked": 0.047,
+    "clean pull requests with a mark": 0.207
+   }
+  }
+ },
+ "differences": {
+  "free - flags": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.662,
+    0.161,
+    0.501,
+    0.408,
+    0.598
+   ],
+   "AP": [
+    0.658,
+    0.14,
+    0.518,
+    0.437,
+    0.591
+   ],
+   "right order": [
+    0.882,
+    0.641,
+    0.241,
+    0.178,
+    0.306
+   ]
+  },
+  "free - kinds": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.662,
+    0.41,
+    0.252,
+    0.176,
+    0.347
+   ],
+   "AP": [
+    0.658,
+    0.278,
+    0.38,
+    0.312,
+    0.448
+   ],
+   "right order": [
+    0.882,
+    0.69,
+    0.192,
+    0.137,
+    0.25
+   ]
+  },
+  "free - words": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.662,
+    0.151,
+    0.511,
+    0.311,
+    0.631
+   ],
+   "AP": [
+    0.658,
+    0.146,
+    0.512,
+    0.397,
+    0.599
+   ],
+   "right order": [
+    0.882,
+    0.709,
+    0.172,
+    0.112,
+    0.242
+   ]
+  },
+  "free - norequest": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.662,
+    0.489,
+    0.173,
+    0.097,
+    0.272
+   ],
+   "AP": [
+    0.658,
+    0.539,
+    0.119,
+    0.06,
+    0.181
+   ],
+   "right order": [
+    0.882,
+    0.783,
+    0.099,
+    0.034,
+    0.172
+   ]
+  },
+  "free - plain": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.662,
+    0.716,
+    -0.054,
+    -0.134,
+    0.085
+   ],
+   "AP": [
+    0.658,
+    0.58,
+    0.078,
+    -0.034,
+    0.178
+   ],
+   "right order": [
+    0.882,
+    0.918,
+    -0.036,
+    -0.083,
+    0.012
+   ]
+  },
+  "sidetrack - plain": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.734,
+    0.716,
+    0.018,
+    -0.018,
+    0.119
+   ],
+   "AP": [
+    0.733,
+    0.58,
+    0.153,
+    0.078,
+    0.221
+   ],
+   "right order": [
+    0.923,
+    0.918,
+    0.005,
+    -0.029,
+    0.038
+   ]
+  },
+  "sidetrack - old": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.734,
+    0.334,
+    0.4,
+    0.274,
+    0.495
+   ],
+   "AP": [
+    0.733,
+    0.326,
+    0.408,
+    0.333,
+    0.479
+   ],
+   "right order": [
+    0.923,
+    0.882,
+    0.041,
+    0.011,
+    0.07
+   ]
+  },
+  "plain - old": {
+   "pull requests": 250,
+   "catch@5%": [
+    0.716,
+    0.334,
+    0.382,
+    0.249,
+    0.464
+   ],
+   "AP": [
+    0.58,
+    0.326,
+    0.255,
+    0.17,
+    0.343
+   ],
+   "right order": [
+    0.918,
+    0.882,
+    0.036,
+    0.005,
+    0.067
+   ]
+  }
+ },
+ "at the false alarm rate of the old OUT OF SCOPE verdict": {
+  "files that belong marked": 0.112,
+  "flags": 0.361,
+  "kinds": 0.448,
+  "words": 0.337,
+  "norequest": 0.676,
+  "free": 0.727,
+  "old": 0.748,
+  "plain": 0.784,
+  "sidetrack": 0.799,
+  "free - old": [
+   -0.095,
+   0.177
+  ],
+  "sidetrack - old": [
+   0.011,
+   0.226
+  ]
+ },
+ "repositories whose owner is in no fitting set": {
+  "repositories": 172,
+  "do not belong": 95,
+  "kinds": {
+   "catch@5%": 0.436,
+   "right order": 0.709
+  },
+  "words": {
+   "catch@5%": 0.133,
+   "right order": 0.725
+  },
+  "free": {
+   "catch@5%": 0.674,
+   "right order": 0.913
+  }
+ }
+}

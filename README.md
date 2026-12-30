@@ -17,49 +17,73 @@ Give sidetrack your request and the diff. It ranks the changed files by how like
 ![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-8A2BE2)
 
 ```
+$ cat ask.txt
+Harden login() in src/auth/login.py so it stops swallowing request errors silently.
 $ python3 scripts/scope_report.py --request ask.txt
 
-LOOK HERE FIRST (3 of 5 files above the line at 0.25)
-  >> 0.77  package-lock.json  (shares few names with the other edits, new file, lockfile)
-  >> 0.49  requirements.txt  (shares few names with the other edits, request does not mention dependencies, dependency manifest)
-  >> 0.45  .github/workflows/ci.yml  (request does not mention CI, shares few names with the other edits)
+LOOK HERE FIRST (3 of 5 files above the line at 0.37)
+  >> 0.86  package-lock.json  (shares few names with the other edits, new file, far from what was asked)
+  >> 0.61  requirements.txt  (far from what was asked, shares few names with the other edits, request does not mention dependencies)
+  >> 0.52  .github/workflows/ci.yml  (far from what was asked, alone in its folder)
 ```
 
-(Request: "Harden login() in src/auth/login.py so it stops swallowing request errors silently." An example
-diff from [bench/corpus.py](bench/corpus.py).)
+The same diff with another request, "Add package-lock.json, upgrade the dependencies in requirements.txt and update the
+CI workflow", marks `login.py` and its test instead, and none of those three. (Example diff from [bench/corpus.py](bench/corpus.py).)
 
 ## Does it work?
 
-The test uses real, merged pull requests by coding agents. In half of them a human reviewer had a file taken out.
-Each method has to find those files. Final test: 112 pull requests from 95 repositories that no earlier step used.
+**Test 1: files that people really had taken out.** 250 merged pull requests by coding agents, from 214 repositories the
+tool was not fitted on. In 129 of them a person asked to take a file out. Each method has to find those 139 files among 1,492
+that stayed.
 
-| Share of taken-out files caught, when 5% of the kept files may be flagged | |
+| Share of taken-out files caught, when 5% of the files that stayed may be marked | |
 |---|---|
-| Old sidetrack script (pattern flags) | 7% |
-| Simple file type rule (lockfiles, ignore files, build output, new write-ups) | 21% |
-| **New script, no model** | **38%** |
-| Claude Haiku 5.5 with a plain prompt | 74% |
-| New script + that same Haiku answer | 78% |
+| Keyword search with the request | 15% |
+| Old sidetrack script (pattern flags) | 16% |
+| Simple file type rule (lockfiles, ignore files, build output, new write-ups) | 41% |
+| New script, but with an empty request | 49% |
+| **New script, no model** | **66%** |
+| Claude Haiku 5.5 with a plain prompt | 72% |
+| New script + that same Haiku answer | 73% |
+| Old Claude skill (three verdicts, no score, so this measure is hard on it) | 33% |
 
-- The new script beats the old one by 31 points (95% interval 14 to 41) and the file type rule by 16 (4 to 28).
-- **A plain prompt to a model catches far more than the script alone.** Adding the script to it gives 5 points
-  more, but the interval is -5 to 19, so that gain is not shown.
-- With the line it ships with, the script catches 39% and wrongly marks 7.0% of the kept files. The old flags
-  caught 19% and marked 13.7%. With the model mixed in it is 77% and 4.4%.
+- The new script beats the file type rule by 25 points (95% interval 18 to 35). Reading the request is worth 17 of its points
+  (10 to 27).
+- **A plain Haiku prompt is still 5 points ahead of the script** (interval: 13 ahead to 9 behind). So the script is
+  close to it here, not shown to be equal.
+- Adding the script to the Haiku answer does not clearly catch more (+2 points, -2 to 12). It does rank better overall:
+  average precision 0.73 against 0.58 (+0.15, 0.08 to 0.22).
+- With the line it ships with, the script catches 66% and marks 4.4% of the files that stayed. It still puts a mark on 29% of the
+  pull requests nobody complained about (old script 35%). With the model it is 73%, 4.7% and 21%.
+- The old Claude skill caught 75% and marked 11.2%. At that rate the new script with the model catches 80% (1 to 23 points
+  more) and the script alone 73% (no clear difference).
+
+**Test 2: does the request decide?** Two real pull requests of one repository are put into one diff. With the request of the
+first, the files of the second do not belong, and the other way round. 300 repositories, every mix scored with both
+requests. A method that ignores the request gets exactly 50%.
+
+| How often a file that does not belong ranks above one that does | |
+|---|---|
+| Old sidetrack script (pattern flags) | 50% |
+| Keyword search with the request | 80% |
+| **New script, no model** | **84%** |
+| Claude Haiku 5.5 with a plain prompt (160 of the 600) | 95% |
+| New script + that same Haiku answer (the same 160) | 96% |
+
+The new script beats the keyword search by 4 points (2 to 6). **Here a model is clearly better:** it understands a request that
+shares no words with the code. Use the script in a hook or CI, and add a model when you can.
 
 How it was measured:
 
-- A file counts as *taken out* when a reviewer said on it that the edit should not be there and the merged pull
-  request no longer has it. Two model readers label each comment without seeing any score, and must agree.
-  69 files qualified. Files that were merged without complaint count as *kept* (905).
-- The request in this test is only the pull request title. In an [earlier test](bench/real/final_results.json)
-  with the full prompt or issue (242 pull requests, 192 other repositories) an earlier fit of the script caught 36%, the old
-  one 14%, the file type rule 26%, the plain prompt 69% and the old Claude skill 43%. That skill gives only three verdicts. At
-  the false alarm rate it really had (8.1%) it caught 69%, as many as the new version (71%, no clear difference).
-- That earlier test also killed an idea: a long rubric that gained 13 points on development data gained
-  nothing on new repositories, so it was dropped. [PLAN.md](PLAN.md) has each plan as written before its test.
-- Intervals draw whole repositories again 10,000 times, with the same draw for both methods.
-  All numbers: [second_results.json](bench/real/second_results.json).
+- Every method gets the request and the diff, nothing else. The request is the prompt saved in the pull request, else the linked
+  issue, else the title (112 of 250). Agents may edit a title after the work.
+- *Taken out* means: a person asked for that file to go, two model readers agree that the comment says so, and the merged pull
+  request does not have it. The readers never see a score. No person has checked the labels.
+- The method and the plan were committed before both tests were built, and each was scored once. Two earlier tests are
+  spent, and both let some later reviewer comments through to the methods. [PLAN.md](PLAN.md) has every plan and every result.
+- 42 of the 214 repositories belong to an owner that also has a repository in the fitting data. Without them: 67%, file type rule 44%.
+- Intervals draw whole repositories again 10,000 times (2,000 for average precision and test 2),
+  with the same draw for both methods. All numbers: [test 1](bench/real/named_test_results.json), [test 2](bench/real/mixed_test_results.json).
 
 ## Use it
 
@@ -76,6 +100,9 @@ Add a model. The script never calls one itself:
 python3 scripts/scope_report.py --request ask.txt --prompt | claude -p --model claude-haiku-5-5 > answer.json
 python3 scripts/scope_report.py --request ask.txt --judged answer.json
 ```
+
+The prompt holds the text of every changed file, also new files Git does not track yet. Links are never followed, and files
+that look like they hold a secret are left out. Read it first if the repository is private.
 
 An answer with a missing file, a wrong shape or a score outside 0 to 100 is an error (exit 2), never a clean result.
 
@@ -107,11 +134,11 @@ marketplace, no separate install command. Skip that one `cp` if you only want th
 ## How it works
 
 1. `scripts/scope_report.py` reads the diff from Git.
-2. `scripts/suspicion.py` turns each file into 36 numbers. What kind of file is it: lockfile, ignore file, build
-   output, write-up, test, source? Does the request mention it, or dependencies, or CI? Does it share names or a
-   folder with the other edits?
-3. A logistic regression turns them into one score. Its weights are in `scripts/weights.json`. They were fitted on
-   real pull requests where a reviewer had an edit taken out.
+2. `scripts/suspicion.py` finds the files that match the request with a word search. Then it follows the links between files:
+   rare words in common, the same folder, one naming the other. A fix also touches files the request never mentions.
+3. It adds what kind of file each one is, and scores everything with 100 small decision trees (`scripts/weights.json`, plain
+   Python). They were fitted on 796 files that reviewers had taken out, and on diffs shown with the right and with the wrong
+   request. A file the request names is never marked. A file it says not to touch always is.
 4. With `--judged`, the model's score and this score are mixed.
 5. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
 
@@ -145,11 +172,12 @@ python3 scripts/scope_report.py --selftest
 python3 -m unittest discover -s tests
 
 pip install -r bench/requirements.txt
-python3 bench/real/evaluate.py second   # from the saved scores, no model, no download
-python3 bench/real/evaluate.py final
+python3 bench/real/evaluate.py named_test   # from the saved scores, no model, no download
+python3 bench/real/evaluate.py mixed_test
 
-python3 bench/real/build.py second      # rebuild the set: needs gh, claude and the earlier sets, about 15 minutes
-python3 bench/real/run.py second flags kinds free plain sidetrack
+# rebuild test 1: needs gh, claude and the older sets (build.py dev, extra, final, second)
+python3 bench/real/build2.py named test
+python3 bench/real/run.py named_test flags kinds words norequest free plain sidetrack old
 ```
 
 The repo holds pull request ids, file paths, labels and scores. Diffs, requests and comments are fetched, not copied.
@@ -157,12 +185,14 @@ The repo holds pull request ids, file paths, labels and scores. Diffs, requests 
 ## Limits
 
 - **It cannot know intent.** A file you wanted can rank high. The mark means "look", not "wrong".
-- **Many removals are a matter of taste.** Reviewers also take out tests and docs that look reasonable. All
-  methods here miss most of those.
+- **The script matches words, not meaning.** "Translate the page" does not lead it to `locales/fr.json`.
+- **Many removals are a matter of taste.** Reviewers also take out tests and source edits that look reasonable. The script misses
+  most of those. It is best at lockfiles, ignore files, stray output and write-ups.
 - **It ranks files, not lines.** An unasked edit inside a file the task needs is mostly missed.
-- **The labels are what reviewers did.** "Kept" files include unasked edits nobody complained about, so some false
-  alarms are not false. Cases were found by phrases such as "revert this file", so quieter complaints are missing.
+- **The labels are what reviewers did.** Files that stayed include unasked edits nobody complained about, so some false
+  alarms are not false.
 - **Mostly GitHub Copilot pull requests** in public repositories. Other agents may drift in other ways.
+- GitHub leaves out very large patches (33 of the 1,631 files in test 1). The script ignores the text of such files too.
 - A diff can contain text that tries to steer the model. The free score does not read instructions.
 - The secret flags are a rough check. Use gitleaks or trufflehog for real scanning.
 - Renames show as a delete and an add (`git diff --no-renames`), so a test renamed away is still seen.

@@ -149,7 +149,7 @@ def pick_named(db, part):
         for r in sorted(first.values(), key=lambda r: hash_of(r)):
             if r['pr_id'] not in asked and per_repo[r['repo']] < 1:
                 per_repo[r['repo']] += 1
-                ctrl[r['pr_id']] = r | {'kind': 'ctrl', 'names': set()}
+                ctrl[r['pr_id']] = r | {'kind': 'ctrl', 'names': set(), 'sha': None}
     if part == 'fit':  # enough to fit on, and it saves requests to GitHub
         on_file = sorted((r for r in cases.values() if r['sha']), key=hash_of)[:500]
         cases = {r['pr_id']: r for r in [*(r for r in cases.values() if not r['sha']), *on_file]}

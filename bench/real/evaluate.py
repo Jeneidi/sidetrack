@@ -137,6 +137,16 @@ def main(split):
             out['methods'][m]['at its own line'] = {
                 'caught': round(float(hit[part & (y == 1)].mean()), 3), 'files that belong marked': round(float(hit[part & (y == 0)].mean()), 3)} | (
                 {'clean pull requests with a mark': round(float(np.mean([hit[ids == i].any() for i in clean])), 3)} if clean else {})
+    if 'old' in S:
+        # Added after the scores were seen: the old skill gives three verdicts, not a score, so 5% is unfair to it.
+        # This compares at the false alarm rate that its "out of scope" verdict really had.
+        rate = float((S['old'][y == 0] > .75).mean())
+
+        def at_old_rate(y, s, w=None):
+            return catch(y, s, w, at=rate)
+        out['at the false alarm rate of the old OUT OF SCOPE verdict'] = {
+            'files that belong marked': round(rate, 3), **{m: round(at_old_rate(y, S[m]), 3) for m in S},
+            **{f'{m} - old': np.round(bootstrap(y, S[m], S['old'], repo, at_old_rate)[1], 3).tolist() for m in ('free', 'sidetrack')}}
     fitted = {p['id'].split('/')[0].lower() for f in FITTED for p in read_labels(f)}
     new = np.array([r.split('/')[0].lower() not in fitted for r in repo])
     out['repositories whose owner is in no fitting set'] = {'repositories': len(set(repo[new])), 'do not belong': int(y[new].sum())} | {

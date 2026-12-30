@@ -1,5 +1,5 @@
 # Only for the benchmarks. The tool itself needs nothing but Python.
-# bench/real/evaluate.py needs numpy. build.py needs duckdb. train.py needs scikit-learn.
+# bench/real/evaluate.py needs numpy. build.py and build2.py need duckdb. train.py needs scikit-learn.
 # bench/run_bench.py counts tokens with tiktoken and falls back to an estimate without it.
 certifi==2026.11.20
 charset-normalizer==3.5.3
