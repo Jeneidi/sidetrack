@@ -73,7 +73,7 @@ That test is spent. Its cases were opened to look at the errors. Then:
 
 # Second test, written before it was built
 
-**Data.** Merged Copilot pull requests opened from 2026-04-20 to 2026-12-20, after the AIDev data
+**Data.** Merged agent pull requests opened from 2026-04-20 to 2026-12-20, after the AIDev data
 ends, found through GitHub search, from repositories in none of the sets above. Same label rules, same
 two comment readers. Up to 100 cases and as many controls. Nothing from it has been opened.
 
@@ -84,3 +84,7 @@ taken-out files caught at 5% false alarms. A win is a paired 95% interval above 
 the free score.
 
 **Cost.** At most $2.20 more, for the comment readers and one Haiku answer per pull request.
+
+**Change before any scoring.** The first search found 12 usable pull requests, because Copilot now rarely
+keeps its prompt in the description. The search was widened to pull requests by Copilot, Claude, Devin and
+Cursor that close an issue, with the issue as the request, as in the first test. Only counts had been seen.

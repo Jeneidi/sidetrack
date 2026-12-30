@@ -16,6 +16,7 @@ A control is a merged agent pull request with human line comments and no such re
 Diffs, requests and comments stay in the work folder. Only ids, paths and labels are published.
 """
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -37,12 +38,14 @@ CASES_PER_REPO = {'dev': 6, 'extra': 15, 'final': 12}
 CONTROLS_PER_REPO = 2
 CONTROLS = 300
 LATER_CASES = 100
-LATER_PICKS = {'case': 320, 'ctrl': 150}
+LATER_PICKS = {'case': 250, 'ctrl': 130}
 LATER_PER_REPO = {'case': 3, 'ctrl': 1}
 LATER_MONTHS = [('2026-04-20', '2026-06-15'), ('2026-06-16', '2026-08-15'), ('2026-08-16', '2026-10-15'), ('2026-10-16', '2026-12-20')]
 LATER_PHRASES = ['revert this file', 'remove this file', 'revert this change', 'revert the changes to this file', 'unrelated change',
-                 'unrelated changes', 'undo this', 'should not be changed', 'not related to this PR', 'delete this file',
-                 'why was this changed', 'do not commit', 'nit']
+                 'unrelated changes', 'undo this', 'not related to this PR']
+LATER_AGENTS = {'copilot-swe-agent': 'Copilot', 'claude': 'Claude_Code', 'devin-ai-integration': 'Devin', 'cursor': 'Cursor'}
+CLOSES = re.compile(r'(?:fix(?:es|ed)?|clos(?:es|ed?)|resolv(?:es|ed?))\s*:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/'
+                    r'|([\w.-]+/[\w.-]+)?#)(\d+)', re.I)
 COMPLAINT = (
     r"unrelated|out[- ]of[- ]scope|not (in|within|part of) (the )?scope|beyond (the )?scope|scope creep|not related|"
     r"unintended change|unintentional change|accidental|unnecessary change|"
@@ -126,6 +129,9 @@ def request_of(body, created, issues):
 
 def gh(path, *extra):
     r = subprocess.run(['gh', 'api', path, *extra], capture_output=True, text=True)
+    while r.returncode and 'rate limit' in r.stderr:
+        time.sleep(30)
+        r = subprocess.run(['gh', 'api', path, *extra], capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[:200])
     return json.loads(r.stdout)
@@ -172,28 +178,19 @@ def rows_of(cur):
 
 
 def search_later(used_repos):
-    """Merged Copilot pull requests opened after the AIDev data ends, from repositories not used before.
+    """Merged agent pull requests opened after the AIDev data ends, from repositories not used before.
     Search only finds candidates; the same rules as for the other sets decide what counts."""
     found = {}
-    for first, last in LATER_MONTHS:
-        for phrase in LATER_PHRASES:
-            q = f'is:pr is:merged author:app/copilot-swe-agent created:{first}..{last} "{phrase}" in:comments'
-            for attempt in range(5):
-                try:
-                    items = gh('search/issues', '-X', 'GET', '-f', f'q={q}', '-F', 'per_page=100')['items']
-                    break
-                except RuntimeError:  # search allows 30 questions a minute
-                    time.sleep(20)
-            else:
-                raise RuntimeError('search failed')
-            for i in items:
-                repo = '/'.join(i['repository_url'].split('/')[-2:])
-                request, source = request_of(i['body'], i['created_at'], [])
-                if request and repo.lower() not in used_repos:
-                    found[repo, i['number']] = {
-                        'repo': repo, 'num': i['number'], 'title': i['title'], 'agent': 'Copilot',
-                        'created_at': i['created_at'], 'request': request, 'source': source}
-            time.sleep(2)
+    for (first, last), (app, agent), phrase in itertools.product(LATER_MONTHS, LATER_AGENTS.items(), LATER_PHRASES):
+        q = f'is:pr is:merged author:app/{app} created:{first}..{last} "{phrase}" in:comments'
+        for i in gh('search/issues', '-X', 'GET', '-f', f'q={q}', '-F', 'per_page=100')['items']:
+            repo = '/'.join(i['repository_url'].split('/')[-2:])
+            closes = [(a or b or repo, n) for a, b, n in CLOSES.findall(i['body'] or '')][:2]
+            prompt = request_of(i['body'], i['created_at'], [])[0]
+            if (prompt or closes) and repo.lower() not in used_repos:
+                found[repo, i['number']] = {'repo': repo, 'num': i['number'], 'title': i['title'], 'agent': agent,
+                                            'body': i['body'], 'created_at': i['created_at'], 'closes': closes}
+        time.sleep(1.5)
     print('candidates from search:', len(found), flush=True)
     return sorted(found.values(), key=lambda r: hashlib.md5(f"{r['repo']}{r['num']}".encode()).hexdigest())
 
@@ -214,18 +211,21 @@ def pick_later():
                 lines = people(gh(path.format('pulls', 'comments')), 'created_at')
                 talk = (people(gh(path.format('issues', 'comments')), 'created_at')
                         + people(gh(path.format('pulls', 'reviews')), 'submitted_at')) if lines else []
+                issues = [gh(f'repos/{repo}/issues/{n}') for repo, n in r['closes']] if lines else []
             except RuntimeError as e:
                 if 'Not Found' not in str(e):
                     raise
-                lines = talk = []
+                lines = talk = issues = []
             saved.parent.mkdir(parents=True, exist_ok=True)
-            saved.write_text(json.dumps([lines, [[t['created_at'], t['body']] for t in talk if t['body']]]))
-        r['lines'], r['talk'] = json.loads(saved.read_text())
+            saved.write_text(json.dumps([lines, [[t['created_at'], t['body']] for t in talk if t['body']],
+                                         [[i['title'], i['body'], i['created_at']] for i in issues if 'pull_request' not in i]]))
+        r['lines'], r['talk'], issues = json.loads(saved.read_text())
+        r['request'], r['source'] = request_of(r['body'], r['created_at'], issues)
         hits = [c for c in r['lines'] if complaint.search(c['body'] or '')]
         first = min(hits or r['lines'], key=lambda c: c['created_at'], default=None)
         if first:
             r |= {'kind': 'case' if hits else 'ctrl', 't': first['created_at'], 'sha': first['original_commit_id']}
-        return r if first else None
+        return r if first and r['request'] else None
 
     used_up, picked, found = Counter(), {'case': [], 'ctrl': []}, search_later(used)
     with ThreadPoolExecutor(2) as pool:
