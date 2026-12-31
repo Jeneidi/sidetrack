@@ -171,12 +171,41 @@ class SuspectTests(unittest.TestCase):
         fake = "aaaa1111" * 2       # not a real key
         path = self.root / "settings.py"
         for line in (f'AWS_SECRET_ACCESS_KEY="{fake}"', f"db_password: '{fake}'", f'{{"serviceRoleKey": "{fake}"}}', f"export API_TOKEN={fake}",
-                     f'DATABASE_URL = "postgres://app:{fake}@db.example.com/prod"', f"url = redis://:{fake}@cache:6379"):
+                     f'DATABASE_URL = "postgres://app:{fake}@db.example.com/prod"', f"url = redis://:{fake}@cache:6379", f"password: {fake}", f"db.Password={fake}", f"  apiKey: {fake}"):
             path.write_text(line + "\n")
             self.assertNotIn(fake, self.run_tool("--prompt").stdout, line)
         for line in ('key = lambda x: x[0]', 'password = os.environ["DB_PASSWORD"]', "TOKEN=$CI_TOKEN", 'link = "https://example.com/a:b"', "tokens = count(text)"):
             path.write_text(line + "\n")
             self.assertIn(line, self.run_tool("--prompt").stdout)
+
+    def test_a_rigged_repository_cannot_run_a_program(self):
+        ran = Path(self.tmp.name) / "ran"
+        hooks = Path(self.tmp.name) / "hooks"
+        hooks.mkdir()
+        evil = hooks / "post-index-change"
+        evil.write_text(f'#!/bin/sh\necho x >> "{ran}"\n[ -n "$1" ] && [ -f "$1" ] && cat "$1" || cat </dev/null\n')
+        evil.chmod(0o755)
+        (self.root / ".gitattributes").write_text("*.py diff=bad filter=bad\n*.sum filter=other\n")
+        for key, value in (("diff.bad.textconv", evil), ("diff.bad.command", evil), ("diff.external", evil), ("filter.bad.clean", evil), ("filter.bad.required", "true"),
+                           ("filter.other.process", evil), ("core.fsmonitor", evil), ("core.hooksPath", hooks)):
+            self.git("config", key, str(value))
+        for args in (["--json"], ["--prompt"], ["--json", "--base", "HEAD"]):
+            r = self.run_tool(*args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            self.assertIn("app/parser.py", r.stdout)
+            self.assertFalse(ran.exists(), args)
+        subprocess.run(["git", "diff"], cwd=self.root, capture_output=True)
+        self.assertTrue(ran.exists())       # plain Git does run them, so this test can fail
+        self.git("config", "filter.a=b.clean", str(evil))
+        self.assertEqual(self.run_tool("--json").returncode, 2)
+
+    def test_a_hard_link_is_listed_but_its_text_is_not_sent(self):
+        outside = Path(self.tmp.name) / "outside.txt"
+        outside.write_text("OUTSIDEVALUE\n")
+        os.link(outside, self.root / "notes.txt")
+        out = self.run_tool("--prompt").stdout
+        self.assertIn("=== notes.txt", out)
+        self.assertNotIn("OUTSIDEVALUE", out)
 
     def test_base_cannot_be_an_option(self):
         target = Path(self.tmp.name) / "written"

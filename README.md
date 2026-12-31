@@ -67,7 +67,8 @@ python3 scripts/scope_report.py --request ask.txt --judged answer.json
 ```
 
 The prompt holds the text of every changed file, also new files Git does not track yet. Links are never followed, and files
-that look like they hold a secret are left out. Read it first if the repository is private.
+that look like they hold a secret are left out. That check is rough, so read the prompt first if the repository is private.
+No program that a repository names in its own `.git/config` (a diff driver, filter, hook or file monitor) is started.
 
 An answer with a missing file, a wrong shape or a score outside 0 to 100 is an error (exit 2), never a clean result.
 

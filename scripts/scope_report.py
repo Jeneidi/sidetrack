@@ -94,8 +94,8 @@ SECRET_CONTENT_RE = re.compile(
 # Never sent to a model by --prompt, on top of the two patterns above.
 # A name such as AWS_SECRET_ACCESS_KEY or db_password with a value in quotes, NAME=value without quotes, or an address with a password in it.
 PRIVATE_CONTENT_RE = re.compile(
-    r'(?i:(?:key|secret|passw(?:or)?d|passwd|pwd|token|credentials?)[\'"]?\s*(?::=|=>|[:=])\s*[a-z]{0,2}[\'"`][^\s\'"`]{8,}[\'"`])|'
-    r'(?m:^[+-]?\s*(?:export\s+)?[\'"]?[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|PASSWD|PWD|TOKEN)[\'"]?\s*[:=]\s*[^\s\'"$<{(]{8,}\s*$)|'
+    r'(?i:(?:key|secret|passw(?:or)?d|passwd|pwd|token|credentials?)[\'"]?[ \t]{0,20}(?::=|=>|[:=])[ \t]{0,20}[a-z]{0,2}[\'"`][^\s\'"`]{8,}[\'"`])|'
+    r'(?m:^[+-]?[ \t]{0,40}(?:export[ \t]{1,9})?[\'"]?(?i:[\w.-]{0,60}(?:key|secret|password|passwd|pwd|token))[\'"]?[ \t]{0,20}[:=][ \t]{0,20}[^\s\'"$<{(]{8,500}[ \t]*$)|'
     r'\b[a-zA-Z][\w+.-]{1,20}://[^\s/:@\'"]{0,100}:[^\s/@\'"${<]{3,200}@|\beyJ[\w-]{10,}\.[\w-]{5,}'
 )
 PRIVATE_FILENAME_RE = re.compile(
@@ -125,6 +125,7 @@ class FileChange:
     new_total_lines: Optional[int] = None
     size_bytes: Optional[int] = None
     patch: str = ''
+    linked: bool = False  # the file has a second name somewhere on this disk
 
 
 def printable(text) -> str:
@@ -248,6 +249,31 @@ def read_worktree(full: str) -> Optional[bytes]:
         return None
 
 
+# A repository's own .git/config can name programs that `git diff` and `git status` start. None of them may run here.
+SAFE_GIT = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.quotepath=off',
+            '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false']
+
+
+def git(args, cwd=None, off=(), **kw):
+    """Run Git without the repository's hooks and monitors, and without fetching anything. off: more settings, see filters_off()."""
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'}
+    return subprocess.run([*SAFE_GIT, *off, *args], cwd=cwd, env=env, capture_output=True, **kw)
+
+
+def filters_off(cwd) -> List[str]:
+    """Settings that switch off the clean filters this repository sets for itself. Those of the user, such as Git LFS, stay on."""
+    r = git(['config', '-z', '--show-scope', '--name-only', '--get-regexp', r'^filter\.'], cwd, text=True, errors='surrogateescape')
+    if r.returncode not in (0, 1):      # 1: there are none
+        raise ValueError(f'git config failed: {r.stderr.strip()}')
+    parts, off = r.stdout.split('\0'), []
+    for scope, key in zip(parts[::2], parts[1::2]):
+        if scope in ('local', 'worktree'):
+            if '=' in key:
+                raise ValueError('this repository has a filter with "=" in its name, which cannot be switched off')
+            off += ['-c', key + ('=false' if key.endswith('.required') else '=')]
+    return off
+
+
 def resolve_base_args(base: Optional[str], cwd: str) -> List[str]:
     if base:
         refs = base.split()
@@ -255,7 +281,7 @@ def resolve_base_args(base: Optional[str], cwd: str) -> List[str]:
             print('error: --base takes one or two refs, and a ref cannot start with "-"', file=sys.stderr)
             sys.exit(2)
         return refs
-    r = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'HEAD'], cwd=cwd, capture_output=True, text=True)
+    r = git(['rev-parse', '--verify', '-q', 'HEAD'], cwd, text=True)
     return ['HEAD'] if r.returncode == 0 else [EMPTY_TREE]
 
 
@@ -264,17 +290,20 @@ def collect_from_git(base: Optional[str]):
         print(f'error: {printable(message)}', file=sys.stderr)
         sys.exit(2)
 
-    root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+    root = git(['rev-parse', '--show-toplevel'], text=True)
     if root.returncode != 0:
         repo_error('not inside a git repository')
     cwd = root.stdout.strip()
     base_args = resolve_base_args(base, cwd)
     fixed = len(base_args) == 2
+    try:
+        off = filters_off(cwd)
+    except ValueError as e:
+        repo_error(str(e))
 
     def g(extra):
-        r = subprocess.run(['git', '-c', 'core.quotepath=off', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false',
-                            'diff', '--no-color', '--no-ext-diff', '--no-renames'] + extra + base_args + ['--'],
-                            cwd=cwd, capture_output=True, text=True, errors='replace')
+        r = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--no-renames', *extra, *base_args, '--'],
+                cwd, off, text=True, errors='replace')
         if r.returncode:
             repo_error(f'git diff failed: {r.stderr.strip()}')
         return r.stdout
@@ -284,7 +313,7 @@ def collect_from_git(base: Optional[str]):
     patch_text = g(['-U0'])
 
     def ref_lines(ref, path):
-        r = subprocess.run(['git', 'cat-file', 'blob', f'{ref}:{path}'], cwd=cwd, capture_output=True)
+        r = git(['cat-file', 'blob', f'{ref}:{path}'], cwd)
         return r.stdout.count(b'\n') if r.returncode == 0 and b'\0' not in r.stdout else None
 
     def new_lines_fn(path):
@@ -295,7 +324,7 @@ def collect_from_git(base: Optional[str]):
 
     def size_fn(path):
         if fixed:
-            r = subprocess.run(['git', 'cat-file', '-s', f'{base_args[1]}:{path}'], cwd=cwd, capture_output=True)
+            r = git(['cat-file', '-s', f'{base_args[1]}:{path}'], cwd)
             return int(r.stdout) if r.returncode == 0 else None
         try:
             return os.lstat(os.path.join(cwd, path)).st_size
@@ -312,9 +341,10 @@ def collect_from_git(base: Optional[str]):
 
     # untracked new files never show up in `git diff`
     tracked = {fc.path for fc in changes}
-    st = subprocess.run(['git', '-c', 'core.quotepath=off', 'status', '--porcelain=v1', '--untracked-files=all'],
-                         cwd=cwd, capture_output=True, text=True).stdout
-    for line in st.splitlines():
+    st = git(['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=dirty'], cwd, off, text=True, errors='replace')
+    if st.returncode:
+        repo_error(f'git status failed: {st.stderr.strip()}')
+    for line in st.stdout.splitlines():
         if not line.startswith('?? '):
             continue
         path = line[3:].strip()
@@ -335,6 +365,12 @@ def collect_from_git(base: Optional[str]):
         changes.append(FileChange(path=path, status='new', added=len(raw_lines),
                                    added_lines=added_lines, new_total_lines=len(raw_lines), size_bytes=size,
                                    patch=f'@@ -0,0 +1,{len(raw_lines)} @@\n' + '\n'.join('+' + l for l in raw_lines)))
+    for fc in changes:
+        try:
+            info = os.lstat(os.path.join(cwd, fc.path))
+            fc.linked = stat.S_ISREG(info.st_mode) and info.st_nlink > 1
+        except OSError:
+            pass
     return changes, base_args
 
 
@@ -509,6 +545,8 @@ def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional
 
 
 def holds_secret(fc: FileChange) -> bool:
+    if fc.linked:       # a hard link can be another name for a file outside the repository
+        return True
     base = os.path.basename(fc.path)
     return bool(SECRET_FILENAME_RE.search(base) or PRIVATE_FILENAME_RE.search(base) or SECRET_CONTENT_RE.search(fc.patch)
                 or PRIVATE_CONTENT_RE.search(fc.patch))
