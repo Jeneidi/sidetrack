@@ -125,12 +125,13 @@ STAYS = re.compile(rf"(?P<what>no other files|.+?) (?:(?:must|should|shall|has t
                    rf"(?:must|should|shall|has to|have to|needs? to) (?:stay|remain|be left|be kept) {SAME}|(?:is|are) off[ -]limits)(?P<rest>.*)", re.I)
 ONLY = re.compile(rf"(?P<pre>.*?)(?:\bonly (?:{VERB})|\b(?:touch|modify|edit|update|change|alter) (?:only|nothing (?:but|{BUT[3:-1]}))|"
                   r"\b(?:fix|touch|modify|edit|update|change)(?= .*(?:,| and) nothing else\W*$| [^,]* only\W*$)|\b(?:limit|restrict|confine|keep) (?:(?:your|the|all|any) )*(?:changes|edits|diff|work) to|\b(?:work|make changes) only (?:in|within|inside|to)|"
-                  r"\bonly (?:work|make changes) (?:in|within|inside|to))\b(?! affects?| appl| happen)(?P<what>.*)", re.I)
+                  r"\bonly (?:work|make changes) (?:in|within|inside|to))\b(?! (?:affect|appl|happen)| \w+s (?:a|an|the|to|on|in|when)\b)(?P<what>.*)", re.I)
 SURE = re.compile(rf"(?P<pre>.*?)\b(?:make sure|ensure)(?: that)? (?P<what>.+?) (?:(?:is|are) not (?:touch|modifi|edit|updat|chang|alter)\w*|(?:stays?|remains?|is left|are left) {SAME})(?P<rest>.*)", re.I)
 # who may stand before the verb. "The tool should not change config.json" is about the tool, not an order to the agent.
 ORDER = re.compile(r"(?:^|[,;:(.]|\b(?:please|and|but|so|also|just|then|you|we|agents?|copilot|claude|codex|cursor|changes|this|pr|pull request)(?: (?:should|must|may|can))?) *$", re.I)
-UNSURE = re.compile(r"\bin the last\b|\b(?:minimal|necessary|unless|until|if|except to|when|whenever|by hand|manually|directly|before|by default|in a way|more than|beyond what|just to|only to|by the)\b", re.I)
+UNSURE = re.compile(r"\bin the last\b|\b(?:minimal|necessary|required|needed|expected|unless|until|if|except to|when|whenever|by hand|manually|directly|before|by default|in a way|more than|beyond what|just to|only to|by the)\b", re.I)
 FILE_RE = re.compile(r"[\w@.*+-]*(?:/[\w@.*+-]+)+/?|[\w@.*+-]+/(?!\w)|[\w@*+-][\w@.*+-]*\.[A-Za-z]\w*|\.[a-z][\w.-]+")
+IN_FILE = re.compile(rf"\b(?:in|inside|within|under|of|at|for|from) (?:the |existing |source )*({FILE_RE.pattern})", re.I)  # "the parse function in a.py"
 NOTED = re.compile(rf"^((?:[-*+] |\d+[.)] )?)({FILE_RE.pattern}) *(?:: | [\u2013\u2014-] )[^.;\n]{{0,60}}?\b(?:(?:do not|don.?t) (?:modify|touch|change|edit)|(?:keep|leave)(?: it)? {SAME})"
                    r"(?= *(?:[.(;]|$))", re.I | re.M)  # a list line such as "- a.py: old notes, do not modify"
 CONDITION = re.compile(r"(?:if|when|unless|once) ", re.I)
@@ -170,6 +171,7 @@ def match(name, paths, bare):
     if kind:
         # "docs" are not the notes for agents (AGENTS.md, .claude/, .github/)
         return {p for p in paths if (p.lower().startswith('.github/') if kind == 'workflow' else file_kind(p) == kind)
+                and not (kind == 'changelog' and 'release' in p.lower())
                 and not (kind == 'doc' and re.search(r'^\.|(^|/)(agents|claude|gemini)\.md$', p.lower()))
                 or folder and f'/{low}/' in f'/{p.lower()}'}
     if of_kind and low in LANGUAGES:
@@ -204,7 +206,7 @@ def names_in(text, paths, bare, loose=False):
         for part in filter(None, (re.sub(r'^(?:please|either|nothing else)$', '', p.lstrip(' :').rstrip(' .:!')) for p in SPLIT.split(re.sub(r'\(.*?\)', '', group)))):
             got = match(part + of_all[0] if of_all and not part.endswith(of_all[0]) and not FILE_RE.search(part) else part, paths, bare)
             if got is None and loose:
-                got = set().union(*(match(n + ' files', paths, bare) or set() for n in FILE_RE.findall(re.sub(r'https?://\S+', '', part)))) or None
+                got = set().union(*(match(n + ' files', paths, bare) or set() for n in IN_FILE.findall(re.sub(r'https?://\S+', '', part)))) or None
             if got is None:
                 clear = False
                 if not loose:
@@ -222,6 +224,7 @@ def clauses(request):
     text = NOTED.sub(r'\1leave \2 alone', re.sub(r'^[ \t>]+', '', text, flags=re.M))
     text = re.sub(r'\bnothing else (?:should|must|may) (?:be )?(?:touch|change|modif|edit|update|alter)(?:e?d)?\b', 'do not change anything else', text, flags=re.I)
     text = re.sub(r'\bother (files?|folders?) than\b', r'\1 other than', text, flags=re.I)
+    text = re.sub(r'\b(files?):(?=\S)', r'\1 ', text)
     heads = rf'(?:{NOT} (?:{VERB.replace("?P<verb>", "?:")})|\bonly (?:touch|modify|edit|update|change)|\b(?:touch|modify|edit|update|change) only|{BUT})\b[^\n.]*: *'
     text = re.sub(rf'({heads})\n+((?: *(?:[-*+]|\d+[.)]) +[^\n]+(?:\n|$))+)', lambda m: m[1] + ' \x1e'.join(
         re.split(r' - | \(|: | [\u2013\u2014]', re.sub(r'^ *(?:[-*+]|\d+[.)]) +', '', li))[0] for li in m[2].splitlines()) + '\n', text, flags=re.I)
@@ -231,6 +234,10 @@ def clauses(request):
         s = re.sub(r'^(?:[-*+#>\s]|\[[ x]\]|\d+[.)] )+|\s+$', '', re.sub(r' +', ' ', s))
         if 0 < len(s) < 2000:
             yield s
+
+
+def mentioned(request, paths):
+    return set().union(*(match(w, paths, False) or set() for w in FILE_RE.findall(re.sub(r'https?://\S+', '', request))))
 
 
 def is_order(m, s):
@@ -266,7 +273,7 @@ def limits(files, request):
             barred |= dict.fromkeys(names_in(s[4:], paths, False)[0], FORBIDDEN)
             continue
         if m := ONLY.fullmatch(s):
-            if ORDER.search(m['pre']) and not UNSURE.search(m['what']) and not CONDITION.match(s):
+            if ORDER.search(m['pre']) and not re.search(r'\bexisting\b', m['what'], re.I) and not UNSURE.search(m['what']) and not CONDITION.match(s):
                 ok, clear = names_in(m['what'], paths, False, loose=True)
                 allowed |= ok
                 fence += [(ok, rest)] * clear
@@ -282,17 +289,19 @@ def limits(files, request):
         if re.search(r'\bother\b.*(?:folder|director|dirs?\b|module)', every, re.I) and not spared.strip():
             continue  # other than which?
         if every and not LEAD.sub('', TAIL.sub('', ' ' + every).lstrip() + ' ').strip():  # "anything", "any other files in the repo"
-            if spared.strip():
+            if spared.strip() and what.strip():
                 fence += [(ok, rest)] * clear
             elif g.get('free'):
                 continue
             elif re.search(r'\b(?:other|else)\b', what, re.I):
-                ok = set().union(*(match(w, paths, False) or set() for w in FILE_RE.findall(re.sub(r'https?://\S+', '', request))))
+                ok = mentioned(request, paths)
                 fence += [(ok, rest)] * bool(ok)
         elif (clear or not spared.strip()) and (not g.get('free') or 'touching' in s.lower()):  # "a preview without changing a.json" tells what it does
             hit, _ = names_in(what, paths, m.re is not BARRED or (g['verb'] or g['verb2'] or 'touch').lower() == 'touch')
             old = re.match(r'(?:the |any |all |our )*existing ', what.strip(), re.I)
             barred |= {p: FORBIDDEN for p in hit - ok if not (old and paths[p] == 'new')}
+            if hit and re.search(r'\bor (?:any other files?|anything else)\W*$', what, re.I):  # "do not touch a.py or any other file"
+                fence.append((mentioned(request, paths), rest))
     for ok, rest in fence:
         for p in set(paths) - ok - allowed - set(barred):
             asked = {'test': 'tests?', 'doc': 'docs|documentation|readme|guide', 'changelog': 'changelog', 'ci': 'ci|workflow',

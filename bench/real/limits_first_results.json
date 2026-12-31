@@ -1,0 +1,54 @@
+{
+ "requests": {
+  "marked": 32,
+  "random": 240
+ },
+ "repositories": 217,
+ "files": 1869,
+ "off limits": 123,
+ "off limits in the random part": 67,
+ "old": {
+  "marked": 27,
+  "right": 12,
+  "marks that are right": [
+   0.444,
+   0.167,
+   0.682
+  ],
+  "off limits files found, random part": [
+   0.06,
+   0.0,
+   0.165
+  ],
+  "requests with an off limits file, random part": 21,
+  "of these with a right mark": 2,
+  "requests with a wrong mark": 13
+ },
+ "new": {
+  "marked": 70,
+  "right": 56,
+  "marks that are right": [
+   0.8,
+   0.579,
+   0.961
+  ],
+  "off limits files found, random part": [
+   0.299,
+   0.098,
+   0.604
+  ],
+  "requests with an off limits file, random part": 21,
+  "of these with a right mark": 8,
+  "requests with a wrong mark": 7
+ },
+ "new - old, marks that are right": [
+  0.356,
+  0.055,
+  0.678
+ ],
+ "new - old, off limits files found, random part": [
+  0.239,
+  0.073,
+  0.511
+ ]
+}

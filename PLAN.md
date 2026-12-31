@@ -215,3 +215,21 @@ The readers are two models, so a plain model prompt cannot be a fair rival here.
 **Small fix.** One repository listed a file twice, so 2 of the 4,358 rows of test 2 share one saved score. `build2.py` now keeps one. The saved test is left as it was.
 
 **Cost.** At most $5 for the readers. Development cost $3.38.
+
+# Round four: first result, and a second test planned before it was built
+
+The test above is now called `limits_first`. 240 + 32 requests, 217 repositories, scored once at `38ddecb`: 56 of the 70 new marks right (80%, 58 to 96),
+12 of the 27 old marks (44%, 17 to 68), difference 36 points (6 to 68). The interval is above zero, but 80% is under the 85% this plan asked for, so
+it is **not a win**. The new rules found 30% of the off limits files in the random part, the old rule 6%.
+
+All 14 wrong marks were read. Causes, fixed for good and not by case: a statement read as an order ("this change only requires..."), "no changes to x are
+required", a file named only as the aim of the change ("so it specifies app.csproj"), "only edit existing ...", and RELEASE.md taken for a changelog.
+Two forms were added: "or any other file", and "this file:path". That test is spent and is development data from here on (50 of 51 marks right now, but that is no evidence).
+
+**Second test, `limits_test`.** The unread rest of AIDev has only about 14 requests where a rule marks something, too few. So this one uses newer
+requests: public pull requests of the Copilot agent from September to December 2026 that keep the person's prompt and hold one of 16 phrases
+("do not touch", "only change", "keep unchanged" and so on, the list is in `limits.py`), found with GitHub's search. One pull request for each repository, none
+from a repository in AIDev. 240 at random, plus every other one where the old or the new rules mark a file. Only the number of search hits was seen.
+
+Same measures, same win: new minus old share of right marks above zero with its whole interval, and at least 85% of the new marks right.
+If it misses again, the README gives the number as it is and the rules do not get a third try.

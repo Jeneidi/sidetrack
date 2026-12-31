@@ -2,8 +2,9 @@
 """Test the "do not touch" rules of scripts/suspicion.py on what people really wrote to coding agents.
 
     python3 bench/real/limits.py            # score the saved answers, no model and no download
-    python3 bench/real/limits.py build dev  # find requests in AIDev and have two models read them
-    python3 bench/real/limits.py build test
+    python3 bench/real/limits.py build dev    # find requests in AIDev and have two models read them
+    python3 bench/real/limits.py build first   # was the first test, see PLAN.md
+    python3 bench/real/limits.py build test   # newer requests, from GitHub's search
 
 One row is a request that sounds like it sets a limit, and one file: a file the agent changed (up to 12), or a file
 name the request mentions (up to 8), as if the agent had changed it. Two model readers answer whether a change to that file breaks
@@ -16,6 +17,8 @@ import os
 import random
 import re
 import sys
+import time
+import urllib.parse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,6 +27,9 @@ from data import STATUS, suspicion
 
 HERE = Path(__file__).parent
 RANDOM, PER_REPO = 240, 2
+SINCE = '2026-09-01..2026-12-30'  # AIDev ends in March 2026
+PHRASES = ('do not touch', "don't touch", 'do not modify', "don't modify", 'do not change', "don't change", 'do not edit', 'should not be modified',
+           'only modify', 'only change', 'only edit', 'only touch', 'leave unchanged', 'keep unchanged', 'leave alone', 'any other files')
 SOUNDS = re.compile(r"\b(do not|don.?t|never|must not|should not|shouldn.?t|avoid|without|only|nothing|no|leave|keep|hands off|off.limits|unchanged|untouched|"
                     r"limit|restrict|confine)\b[^.\n]{0,60}\b(touch|chang|modif|edit|updat|alter|alone|as.is|unchanged|untouched|intact|limits|to)\w*|"
                     r"\b(touch|chang|modif|edit|updat|alter)\w* (only|nothing)\b|\boff.limits\b", re.I)
@@ -56,8 +62,12 @@ def files_of(request, changed):
     return [(p, s, [], [], '') for p, s in out.items()]
 
 
+def limited(request):
+    return bool(request) and any(SOUNDS.search(s) and PLACE.search(s) for s in re.split(r'(?<=[.!?;])\s|\n', request))
+
+
 def pool(part):
-    """Requests of merged agent pull requests, one per text, with the files each one changed. dev and test never share a repository."""
+    """Requests of merged agent pull requests in AIDev, one per text, with the files each one changed. dev and first never share a repository."""
     from build import HUB, bucket, connect, download, request_of
     download()
     db = connect()
@@ -70,7 +80,7 @@ def pool(part):
         for pr_id, repo, num, body, at in rows:
             if bucket(repo) == ('dev' if part == 'dev' else 'final'):
                 request, _ = request_of(body, at, issues.get(pr_id, []))
-                if request and request not in seen and any(SOUNDS.search(s) and PLACE.search(s) for s in re.split(r'(?<=[.!?;])\s|\n', request)):
+                if request not in seen and limited(request):
                     seen.add(request)
                     out.append({'pr': pr_id, 'id': f'{repo}#{num}', 'repo': repo, 'request': request})
     db.execute('install httpfs; load httpfs; create temp table ids(pr_id bigint)')
@@ -85,9 +95,36 @@ def pool(part):
     return [r for r in out if r['files']]
 
 
+def newer():
+    """Pull requests of the Copilot agent since September 2026 that keep the prompt and hold one of PHRASES. One for each repository,
+    and none that another set or AIDev has."""
+    from build import connect, gh, request_of
+    from build2 import cached
+    known = {r.lower() for r, in connect().execute('select distinct repo from pr').fetchall()}
+    found = {}
+    for phrase in PHRASES:
+        for page in (1, 2):
+            q = urllib.parse.urlencode({'q': f'"START COPILOT ORIGINAL PROMPT" "{phrase}" is:pr is:public created:{SINCE}', 'per_page': 100, 'page': page})
+            for pr in cached(f'search__{phrase}__{page}'.replace(' ', '_').replace("'", ''), lambda: gh(f'search/issues?{q}')).get('items', []):
+                repo = pr['repository_url'].split('/repos/')[1]
+                request, source = request_of(pr['body'], pr['created_at'], [])
+                if repo.lower() not in known and limited(request):
+                    found.setdefault(repo, []).append({'id': f"{repo}#{pr['number']}", 'repo': repo, 'request': request, 'num': pr['number']})
+            time.sleep(3)  # 30 searches a minute
+    out, texts = [], set()
+    for repo, prs in sorted(found.items()):
+        r = random.Random(repo).choice(prs)
+        if r['request'] not in texts:
+            texts.add(r['request'])
+            got = cached(f"{repo.replace('/', '__')}__{r['num']}__files", lambda: gh(f"repos/{repo}/pulls/{r['num']}/files?per_page=100"))
+            r['files'] = files_of(r['request'], {} if 'error' in got else {f['filename']: f['status'] for f in got})
+            out += [r] * bool(r['files'])
+    return out
+
+
 def build(part):
     from model import ask, first_json, spent
-    rows = pool(part)
+    rows = newer() if part == 'test' else pool(part)
     random.Random(f'sidetrack-limits-{part}').shuffle(rows)
     picked, per_repo = [], Counter()
     for kind in ('random', 'marked'):
