@@ -92,6 +92,12 @@ SECRET_CONTENT_RE = re.compile(
 )
 
 # Never sent to a model by --prompt, on top of the two patterns above.
+# A name such as AWS_SECRET_ACCESS_KEY or db_password with a value in quotes, NAME=value without quotes, or an address with a password in it.
+PRIVATE_CONTENT_RE = re.compile(
+    r'(?i:(?:key|secret|passw(?:or)?d|passwd|pwd|token|credentials?)[\'"]?\s*(?::=|=>|[:=])\s*[a-z]{0,2}[\'"`][^\s\'"`]{8,}[\'"`])|'
+    r'(?m:^[+-]?\s*(?:export\s+)?[\'"]?[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|PASSWD|PWD|TOKEN)[\'"]?\s*[:=]\s*[^\s\'"$<{(]{8,}\s*$)|'
+    r'\b[a-zA-Z][\w+.-]{1,20}://[^\s/:@\'"]{0,100}:[^\s/@\'"${<]{3,200}@|\beyJ[\w-]{10,}\.[\w-]{5,}'
+)
 PRIVATE_FILENAME_RE = re.compile(
     r'\.env\b|^\.(npmrc|pypirc|netrc|pgpass|htpasswd)$|\.(p12|pfx|jks|keystore|ppk|kdbx|asc)$|^id_(rsa|dsa|ecdsa|ed25519)|'
     r'(credential|secret|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt|env|properties)$|^credentials$|\.tfvars$', re.IGNORECASE)
@@ -504,7 +510,8 @@ def rank_suspects(changes: List[FileChange], request: str, judged_text: Optional
 
 def holds_secret(fc: FileChange) -> bool:
     base = os.path.basename(fc.path)
-    return bool(SECRET_FILENAME_RE.search(base) or PRIVATE_FILENAME_RE.search(base) or SECRET_CONTENT_RE.search(fc.patch))
+    return bool(SECRET_FILENAME_RE.search(base) or PRIVATE_FILENAME_RE.search(base) or SECRET_CONTENT_RE.search(fc.patch)
+                or PRIVATE_CONTENT_RE.search(fc.patch))
 
 
 def model_prompt(changes: List[FileChange], request: str) -> str:

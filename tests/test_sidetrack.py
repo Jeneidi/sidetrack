@@ -167,6 +167,17 @@ class SuspectTests(unittest.TestCase):
         self.assertEqual(out.count("may hold a secret"), 3)
         self.assertNotIn("TOPSECRETVALUE", self.run_tool("--json").stdout)
 
+    def test_prompt_leaves_out_common_ways_to_write_a_secret(self):
+        fake = "aaaa1111" * 2       # not a real key
+        path = self.root / "settings.py"
+        for line in (f'AWS_SECRET_ACCESS_KEY="{fake}"', f"db_password: '{fake}'", f'{{"serviceRoleKey": "{fake}"}}', f"export API_TOKEN={fake}",
+                     f'DATABASE_URL = "postgres://app:{fake}@db.example.com/prod"', f"url = redis://:{fake}@cache:6379"):
+            path.write_text(line + "\n")
+            self.assertNotIn(fake, self.run_tool("--prompt").stdout, line)
+        for line in ('key = lambda x: x[0]', 'password = os.environ["DB_PASSWORD"]', "TOKEN=$CI_TOKEN", 'link = "https://example.com/a:b"', "tokens = count(text)"):
+            path.write_text(line + "\n")
+            self.assertIn(line, self.run_tool("--prompt").stdout)
+
     def test_base_cannot_be_an_option(self):
         target = Path(self.tmp.name) / "written"
         for base in (f"--output={target}", f"HEAD --output={target}", "a b c", " "):
