@@ -73,7 +73,19 @@ requests. A method that ignores the request gets exactly 50%.
 The new script beats the keyword search by 4 points (2 to 6). **Here a model is clearly better:** it understands a request that
 shares no words with the code. Use the script in a hook or CI, and add a model when you can.
 
-How it was measured:
+**Test 3: does it understand "do not touch"?** A few plain rules read limits such as "don't touch anything except src/parser.py". They were tried
+on 276 newer requests (September to December 2026) from repositories in no other set. Two model readers said which files each request puts off limits.
+
+| | Marks that are right | Off limits files found | Requests with a wrong mark |
+|---|---|---|---|
+| Old rule: any file name after "do not change" or "leave" | 80% (70 of 87) | 28% | 15 |
+| **New rules** | **86%** (93 of 108, interval 66% to 99%) | 33% | 4 |
+
+**The gain in right marks is not proven** (+6 points, -15 to 24), so this test was not a win. Fewer requests get a wrong mark (4 against 15), but that
+count was only compared afterwards. **The rules miss two thirds of the off limits files.** Those files get their usual score, and a model can
+still find them. An earlier test gave 80% right marks against 44%. Its errors were used to improve the rules.
+
+How it was measured (tests 1 and 2):
 
 - Every method gets the request and the diff, nothing else. The request is the prompt saved in the pull request, else the linked
   issue, else the title (112 of 250). Agents may edit a title after the work.
@@ -82,8 +94,11 @@ How it was measured:
 - The method and the plan were committed before both tests were built, and each was scored once. Two earlier tests are
   spent, and both let some later reviewer comments through to the methods. [PLAN.md](PLAN.md) has every plan and every result.
 - 42 of the 214 repositories belong to an owner that also has a repository in the fitting data. Without them: 67%, file type rule 44%.
-- Intervals draw whole repositories again 10,000 times (2,000 for average precision and test 2),
-  with the same draw for both methods. All numbers: [test 1](bench/real/named_test_results.json), [test 2](bench/real/mixed_test_results.json).
+- Tests 1 and 2 score the script without the rules of test 3, which were rewritten later. Turned on, they mark 2 files of one pull request in test 1
+  (66.2% becomes 66.9%), and test 2 stays the same to a tenth of a point.
+- Intervals draw whole repositories again 10,000 times (2,000 for average precision and test 2, 5,000 for test 3),
+  with the same draw for both methods. All numbers: [test 1](bench/real/named_test_results.json), [test 2](bench/real/mixed_test_results.json),
+  [test 3](bench/real/limits_test_results.json).
 
 ## Use it
 
@@ -106,7 +121,9 @@ that look like they hold a secret are left out. Read it first if the repository 
 
 An answer with a missing file, a wrong shape or a score outside 0 to 100 is an error (exit 2), never a clean result.
 
-As a hook or CI gate: `--fail-on suspect` exits 1 when a file is above the line. `--fail-on high` (the default),
+As a hook or CI gate: `--fail-on suspect` exits 1 when a file is above the line. `--fail-on strict` uses a higher line with fewer false
+alarms: on test 1 it catches 50% of the taken-out files, marks 1.5% of the files that stayed, and marks something in 15% of the clean pull requests
+(with the model 67%, 1.9% and 12%). That line was set on the fitting data. `--fail-on high` (the default),
 `medium` or `low` does the same for the flags below. Exit 2 is a usage or repository error. `--json` prints
 everything for other programs.
 
@@ -138,10 +155,11 @@ marketplace, no separate install command. Skip that one `cp` if you only want th
    rare words in common, the same folder, one naming the other. A fix also touches files the request never mentions.
 3. It adds what kind of file each one is, and scores everything with 100 small decision trees (`scripts/weights.json`, plain
    Python). They were fitted on 796 files that reviewers had taken out, and on diffs shown with the right and with the wrong
-   request. Without a model, a file the request names is never marked. A file it says
-   not to touch always is, with or without a model (a plain rule, neither test had such a file).
-4. With `--judged`, the model's score and this score are mixed.
-5. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
+   request. Without a model, a file the request asks for by name is never marked, unless a limit covers it.
+4. Plain rules read limits in the request, such as "do not touch the LICENSE", "don't touch anything except src/parser.py" or "only change
+   docs/". A file outside such a limit is marked. A sentence the rules do not clearly understand decides nothing ([test 3](#does-it-work)).
+5. With `--judged`, the model's score and this score are mixed. A model can overrule a limit, but the file and the reason stay in the list.
+6. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
 
 ### Flags
 
@@ -175,6 +193,7 @@ python3 -m unittest discover -s tests
 pip install -r bench/requirements.txt
 python3 bench/real/evaluate.py named_test   # from the saved scores, no model, no download
 python3 bench/real/evaluate.py mixed_test
+python3 bench/real/limits.py
 
 # rebuild test 1: needs gh, claude and the older sets (build.py dev, extra, final, second)
 python3 bench/real/build2.py named test
@@ -185,6 +204,8 @@ The repo holds pull request ids, file paths, labels and scores. Diffs, requests 
 
 ## Limits
 
+- **It finds only plainly written limits.** "No code changes in this PR" or "leave the login flow alone" goes unnoticed, and the words can even make
+  such a file look asked for. See test 3.
 - **It cannot know intent.** A file you wanted can rank high. The mark means "look", not "wrong".
 - **The script matches words, not meaning.** "Translate the page" does not lead it to `locales/fr.json`.
 - **Many removals are a matter of taste.** Reviewers also take out tests and source edits that look reasonable. The script misses
@@ -200,7 +221,7 @@ The repo holds pull request ids, file paths, labels and scores. Diffs, requests 
 
 ## Data
 
-[AIDev](https://huggingface.co/datasets/hao-li/AIDev) (CC BY 4.0) and the GitHub API.
+[AIDev](https://huggingface.co/datasets/hao-li/AIDev) (CC BY 4.0) and the GitHub API and search.
 
 ## License
 

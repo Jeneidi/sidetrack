@@ -233,3 +233,23 @@ from a repository in AIDev. 240 at random, plus every other one where the old or
 
 Same measures, same win: new minus old share of right marks above zero with its whole interval, and at least 85% of the new marks right.
 If it misses again, the README gives the number as it is and the rules do not get a third try.
+
+# Round four: result
+
+Frozen in `22247b5`, then built and scored once. No code of the rules was changed afterwards.
+
+**`limits_test`.** 376 repositories had a usable request, 276 requests were read, one per repository (275 with a clear answer). 1,721 files, 190 off limits.
+
+- Main: 93 of the 108 new marks are right (86%, 66 to 99), 70 of the 87 old marks (80%, 70 to 89). Difference 6 points (-15 to 24). **Not a win.**
+  The old rule does better here than on the first test, because the search picks requests that say "do not touch" followed by a file name.
+- Off limits files found in the random part: new 33%, old 28%, difference 5 points (-2 to 13). Both miss most of them.
+- Compared afterwards, so not evidence like the main measure: 4 requests get a wrong mark from the new rules, 15 from the old rule, difference -4.0
+  points of all 276 (-6.9 to -1.1). None of the 17 files the old rule marked by mistake is marked by the new rules. The 15 wrong new marks sit in 4 requests.
+
+**Tests 1 and 2.** The scores without the rules are byte for byte the saved ones. With the rules on, 2 files of one pull request change in test 1 (one labelled
+taken out, one without a clear label), and 66.2% becomes 66.9%. In test 2 the scores of 2 files change and no number moves in its first three digits.
+
+**Strict line.** 0.54 without a model, 0.47 with one. On test 1: caught 50%, 1.5% of the kept files marked, 15% of the clean pull requests with a mark. With the model 67%, 1.9%
+and 12%.
+
+Listed model cost of this round: $9.57.

@@ -94,6 +94,11 @@
     "caught": 0.662,
     "files that belong marked": 0.044,
     "clean pull requests with a mark": 0.289
+   },
+   "at the strict line": {
+    "caught": 0.504,
+    "files that belong marked": 0.015,
+    "clean pull requests with a mark": 0.149
    }
   },
   "old": {
@@ -157,6 +162,11 @@
     "caught": 0.734,
     "files that belong marked": 0.047,
     "clean pull requests with a mark": 0.207
+   },
+   "at the strict line": {
+    "caught": 0.669,
+    "files that belong marked": 0.019,
+    "clean pull requests with a mark": 0.124
    }
   }
  },

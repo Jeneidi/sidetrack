@@ -76,6 +76,10 @@
    "at its own line": {
     "caught": 0.301,
     "files that belong marked": 0.053
+   },
+   "at the strict line": {
+    "caught": 0.115,
+    "files that belong marked": 0.021
    }
   },
   "plain": {
@@ -116,6 +120,10 @@
    "at its own line": {
     "caught": 0.922,
     "files that belong marked": 0.12
+   },
+   "at the strict line": {
+    "caught": 0.762,
+    "files that belong marked": 0.055
    }
   }
  },

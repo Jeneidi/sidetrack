@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the "do not touch" rules of scripts/suspicion.py on what people really wrote to coding agents.
 
-    python3 bench/real/limits.py            # score the saved answers, no model and no download
+    python3 bench/real/limits.py            # score the saved answers, no model and no download (evaluate first: another set)
     python3 bench/real/limits.py build dev    # find requests in AIDev and have two models read them
     python3 bench/real/limits.py build first   # was the first test, see PLAN.md
     python3 bench/real/limits.py build test   # newer requests, from GitHub's search

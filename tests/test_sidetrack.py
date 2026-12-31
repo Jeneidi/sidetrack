@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from bench import run_bench as bench
@@ -163,7 +164,21 @@ class SuspectTests(unittest.TestCase):
         answer = Path(self.tmp.name) / "answer.json"
         answer.write_text(json.dumps({"files": [{"path": p, "score": 0} for p in parser]}))
         rows = json.loads(self.run_tool("--json", "--judged", str(answer)).stdout)["suspects"]
-        self.assertEqual([r["path"] for r in rows if r["flagged"]], ["go.sum"])  # the model cannot overrule the request
+        self.assertEqual([r["path"] for r in rows if r["flagged"]], [])  # a model can correct a rule
+        self.assertIn("go.sum  (the request says to leave it alone)", self.run_tool("--judged", str(answer)).stdout)  # but the reason stays in sight
+
+    def test_a_perfect_diff_passes_when_only_one_file_is_allowed(self):
+        self.git("checkout", "go.sum")
+        for name in ("app/test_parser.py", "PARSER_FIX_SUMMARY.md"):
+            (self.root / name).unlink()
+        self.ask.write_text("Fix parse_date so it strips spaces. Don't touch anything except app/parser.py.")
+        r = self.run_tool("--fail-on", "suspect")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        (self.root / "app" / "lexer.py").write_text("x = 1\n")
+        r = self.run_tool("--fail-on", "strict")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(">> 0.95  app/lexer.py  (the request limits the change to other files)", r.stdout)
+        self.assertNotIn(">> 0.95  app/parser.py", r.stdout)
 
     def test_usage_errors(self):
         self.ask.write_text(" \n")
@@ -189,6 +204,81 @@ class SuspectTests(unittest.TestCase):
         text = suspicion.judge_prompt("do x", [(f"f{i}", "modified", "+y\n" * 20000) for i in range(5)])
         self.assertLess(len(text), 32000)
         self.assertEqual(text.count("[... cut ...]"), 5)
+
+
+class LimitTests(unittest.TestCase):
+    """What a request says about single files. FILES is the diff, the second value is what must be marked."""
+    FILES = ("src/parser.py", "src/lexer.py", "src/config.py", "src/a/index.ts", "src/b/index.ts", "LICENSE", "db/migrations/001.sql",
+             "README.md", "go.sum", "tests/test_parser.py", ".github/workflows/ci.yml")
+
+    def off_limits(self, request, files=FILES):
+        return set(suspicion.limits([(p, "modified", [], [], "") for p in files], request)[0])
+
+    def test_a_named_file_is_off_limits(self):
+        for request, want in {
+            "Fix parse in src/parser.py. Do not touch the LICENSE or the migrations folder.": {"LICENSE", "db/migrations/001.sql"},
+            "Fix parse. config.py must stay unchanged": {"src/config.py"},
+            "Fix parse. Don't touch config": {"src/config.py"},
+            "Fix src/a/index.ts. Do not touch src/b/index.ts.": {"src/b/index.ts"},
+            "Leave go.sum alone and fix parser.py": {"go.sum"},
+            "Fix parse, but leave src/lexer.py as is.": {"src/lexer.py"},
+            "Please don't edit `go.sum`, `LICENSE`, or README.md!": {"go.sum", "LICENSE", "README.md"},
+            "Don't modify the CI workflow or the lockfile.": {".github/workflows/ci.yml", "go.sum"},
+            "Do not touch the tests.": {"tests/test_parser.py"},
+            "Do not modify any .yml files.": {".github/workflows/ci.yml"},
+            "Do not touch:\n- LICENSE\n- go.sum (generated)\n- `src/b/`\n\nThen fix parser.py": {"LICENSE", "go.sum", "src/b/index.ts"},
+            "Do not touch LICENSE\nor go.sum": {"LICENSE", "go.sum"},
+            "- **`src/lexer.py`** - old code, do not modify\n- src/parser.py: strip spaces": {"src/lexer.py"},
+            "Do not touch parser.py and fix lexer.py": {"src/parser.py"},
+            "Do not touch src except src/parser.py and src/config.py": {"src/lexer.py", "src/a/index.ts", "src/b/index.ts"},
+            "The LICENSE file must not change.": {"LICENSE"},
+            "Make sure config.py is not modified": {"src/config.py"},
+            "Can you fix this without touching go.sum?": {"go.sum"},
+        }.items():
+            self.assertEqual(self.off_limits(request), want, request)
+
+    def test_only_the_named_files_are_allowed(self):
+        parser = {"src/parser.py"}
+        for request, allowed in {
+            "Fix parse so it strips spaces and returns an int. Don't touch anything except src/parser.py.": parser,
+            "Do not change any file other than src/parser.py": parser,
+            "Fix it without changing any files besides src/parser.py": parser,
+            "Only change src/parser.py.": parser,
+            "Fix src/parser.py and nothing else.": parser,
+            "Fix src/parser.py. Do not modify any other files in the repo.": parser,
+            "Everything except src/parser.py is off limits": parser,
+            "Keep the changes to src/parser.py": parser,
+            "Only change src/parser.py. Add a test for it.": parser | {"tests/test_parser.py"},
+            "Do not modify files outside src/": {p for p in self.FILES if p.startswith("src/")},
+        }.items():
+            self.assertEqual(self.off_limits(request), set(self.FILES) - allowed, request)
+
+    def test_what_is_not_clear_decides_nothing(self):
+        for request in (
+            "Do not change the signature of parse in parser.py, just strip spaces",
+            "Leave a short note in README.md about parse and fix src/parser.py",
+            "Do not change src/parser.py except for the docstring",
+            "Don't change how parser.py handles errors", "Don't change parser.py's public API",
+            "Do not touch parser.py unless you have to", "Don't leave README.md unchanged", "Don't forget to update README.md",
+            "Don't just change parser.py, also lexer.py", "Keep README.md up to date", "Do not change the API", "Do not touch the other folders",
+            "The tool should not modify go.sum when it runs list", "It reads LICENSE and should not change go.sum",
+            "Running list must never modify go.sum", "go.sum should not change when I run list",
+            "Add a preview flag that works without changing config.py", "Why did you not touch README.md?",
+        ):
+            self.assertEqual(self.off_limits(request), set(), request)
+
+    def test_a_named_path_does_not_cover_its_namesake(self):
+        files = [(p, "modified", ["x"], [], "+x") for p in ("src/a/index.ts", "src/b/index.ts")]
+        self.assertFalse(suspicion.another_path("src/a/index.ts", ["src/a/index.ts", "src/b/index.ts"], "Fix src/a/index.ts"))
+        self.assertTrue(suspicion.another_path("src/b/index.ts", ["src/a/index.ts", "src/b/index.ts"], "Fix src/a/index.ts"))
+        a, b = (s for s, _ in suspicion.score_files(files, "Fix src/a/index.ts", suspicion.load_weights()))
+        self.assertLessEqual(a, b)
+
+    def test_long_requests_are_read_fast(self):
+        start = time.time()
+        for request in ("do not touch " + "a and " * 60000, "[" * 100000, "a/" * 60000, "keep " + " " * 100000, "do not touch:\n" + "- a.py: x\n" * 20000):
+            self.off_limits(request)
+        self.assertLess(time.time() - start, 20)
 
 
 class RealBenchTests(unittest.TestCase):
@@ -242,6 +332,22 @@ class RealBenchTests(unittest.TestCase):
                 self.assertEqual(round(got, 3), v[name], (split, m))
                 if m != "norequest" or split == "named_test":
                     self.assertRegex(readme, rf"\| \**{v[name]:.0%}\** \|", (split, m))
+
+    def test_published_limit_numbers(self):
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("numpy is only needed for the benchmark")
+        rows = [json.loads(l) for l in (Path(build.__file__).parent / "limits_test.jsonl").read_text().splitlines()]
+        saved = json.loads((Path(build.__file__).parent / "limits_test_results.json").read_text())
+        others = {json.loads(l)["id"].split("#")[0].lower() for f in Path(build.__file__).parent.glob("*.jsonl")
+                  if f.name != "limits_test.jsonl" for l in f.read_text().splitlines()}
+        self.assertFalse({r["id"].split("#")[0].lower() for r in rows} & others)
+        for i, m in ((2, "old"), (3, "new")):
+            clear = [f for r in rows for f in r["files"] if f[i] and f[1] in (["YES", "YES"], ["NO", "NO"])]
+            right = sum(f[1][0] == "YES" for f in clear)
+            self.assertEqual((len(clear), right), (saved[m]["marked"], saved[m]["right"]))
+            self.assertRegex((bench.REPO_ROOT / "README.md").read_text(), rf"\b{right} of {len(clear)}\b")
 
     def test_a_blind_method_gets_exactly_chance_on_the_mixed_set(self):
         try:

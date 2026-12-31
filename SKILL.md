@@ -46,8 +46,9 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/scope_report.py --request <request file> --j
 ```
 
 `LOOK HERE FIRST` puts the most suspicious files on top. `>>` marks files above the line, which was
-set on real pull requests so that about 1 in 20 good files crosses it. A file the request says to leave
-alone is always marked. Read the hunks of every marked file again. Exit 2 means the command failed: report the error and stop.
+set on real pull requests so that about 1 in 20 good files crosses it. Two reasons come straight from the request: `the request
+says to leave it alone` and `the request limits the change to other files`. Those files are listed even when your score was low. The script reads only
+plain sentences and is sometimes wrong, so check each one against the request, and look for limits it did not see. Read the hunks of every marked file again. Exit 2 means the command failed: report the error and stop.
 
 The mark is a reason to look, not a verdict. Then write one line for every file:
 
