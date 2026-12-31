@@ -184,7 +184,7 @@ def evaluate(part):
 
     def span(values):
         return np.round(np.nanquantile(values, [.025, .975]), 3).tolist()
-    out = {'requests': dict(Counter(k for k, _ in {(k, i) for k, i in zip(kind, ids)})), 'repositories': int(n), 'files': len(y), 'off limits': int(y.sum()),
+    out = {'requests': {k: len(set(ids[kind == k])) for k in ('random', 'marked')}, 'repositories': int(n), 'files': len(y), 'off limits': int(y.sum()),
            'off limits in the random part': int((y * at_random).sum())}
     for name, m in marks.items():
         out[name] = {'marked': int(m.sum()), 'right': int((m * y).sum()),
