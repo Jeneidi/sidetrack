@@ -106,6 +106,27 @@ class SuspectTests(unittest.TestCase):
         self.assertEqual({x["path"] for x in rows[:2]}, {"go.sum", "PARSER_FIX_SUMMARY.md"})
         self.assertEqual([x["path"] for x in rows if x["flagged"]], [x["path"] for x in rows[:2]])
 
+    def go_sum(self, extra):
+        """Exit code of the gate and the row of go.sum when the request also says this."""
+        self.ask.write_text("parse_date in app/parser.py should ignore spaces around the date. " + extra)
+        (self.root / "PARSER_FIX_SUMMARY.md").unlink(missing_ok=True)
+        r = self.run_tool("--json", "--fail-on", "suspect")
+        return r.returncode, next(x for x in json.loads(r.stdout)["suspects"] if x["path"] == "go.sum")
+
+    def test_forbidding_a_file_never_hides_it(self):
+        for ban in ("No go.sum changes.", "Skip go.sum.", "Changes to go.sum are not allowed.", "I don't want go.sum changed.",
+                    "go.sum is not to be touched.", "go.sum must not be part of the diff.", "Do not regenerate go.sum.", "Revert go.sum.",
+                    "Fix it without modifying go.sum.", "Fix it without changing go.sum.", "go.sum stays the same.", "go.sum: no edits please.",
+                    "Nothing in go.sum should change.", "go.sum should be unchanged.", "Do not touch go.sum."):
+            code, row = self.go_sum(ban)
+            self.assertTrue(code == 1 and row["flagged"], (ban, code, row))
+
+    def test_asking_for_a_file_keeps_it_unmarked(self):
+        for ask in ("Update go.sum.", "Also regenerate go.sum.", "go.sum is out of date, refresh it.", "Fix the sums in go.sum, not the scripts.",
+                    "go.sum is not up to date, regenerate it."):
+            code, row = self.go_sum(ask)
+            self.assertTrue(code == 0 and not row["flagged"], (ask, code, row))
+
     def test_judged_answer_moves_the_ranking(self):
         paths = ["app/parser.py", "app/test_parser.py", "go.sum", "PARSER_FIX_SUMMARY.md"]
         answer = Path(self.tmp.name) / "answer.json"

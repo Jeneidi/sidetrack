@@ -253,3 +253,13 @@ taken out, one without a clear label), and 66.2% becomes 66.9%. In test 2 the sc
 and 12%.
 
 Listed model cost of this round: $9.57.
+
+# After round four: a forbidden name is not a request
+
+A fresh check found that "No package-lock.json changes." and 14 other ways to forbid a file made the script treat the file as asked for, so its score
+was capped below the line. Now a name does not count as asking when the same sentence may forbid it (`not_wanted` in `scripts/suspicion.py`). The
+file keeps its usual score, or gets a mark when a limit rule reads the sentence.
+
+This was fixed after every test was built, so it is a bug fix and not a result. It is part of the rules, which tests 1 and 2 leave out, so their saved
+scores are the same. With the rules on, it changes no score in test 1. In test 2 it changes 9 of 4,358 files and 4 of them cross the line: 3 that do not
+belong and 1 that does. Test 3 counts marks from limits only and does not change.

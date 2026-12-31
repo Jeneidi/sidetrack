@@ -254,12 +254,30 @@ def is_order(m, s):
     return bool(ORDER.search(m['pre']))
 
 
+BAN_BEFORE = re.compile(r"\b(?:no|not|never|nor|neither|nothing|none|cannot|without|skip|revert|undo|exclude|excluding|except|ignore|avoid|leave|keep|instead of|rather than|\w+n't|dont|hands off|stay (?:out|away))\b")
+BAN_AFTER = re.compile(r"\b(?:(?:not|n't|never) (?:to )?(?:be )?(?:part|included|in scope|allowed|touched|changed|modified|edited|updated|altered|regenerated|committed|needed|change|need)|"
+                       r"no (?:edits?|changes?|modifications?|updates?)|unchanged|untouched|unmodified|as[- ]is|as it is|alone|off[- ]limits|out of scope|the same|forbidden|read[- ]only|frozen)\b")
+
+
 def another_path(path, paths, request):
     """The request names src/a/index.ts by its path, and this is src/b/index.ts."""
     base = os.path.basename(path).lower()
     named = [w.lower().lstrip('./') for w in FILE_RE.findall(request) if os.path.basename(w).lower() == base]
     return bool(named) and all('/' in w and not ('/' + path.lower()).endswith('/' + w) for w in named) and any(
         ('/' + p.lower()).endswith('/' + w) for w in named for p in paths)
+
+
+def not_wanted(path, parts):
+    """A sentence of the request names this file and may be saying to leave it as it is: "No package-lock.json changes."
+    Then the name is no sign that the file was asked for. parts: the request in sentences."""
+    base = os.path.basename(path).lower()
+    ci = file_kind(path) == 'ci'
+    for s in parts:
+        low = s.lower().replace('\u2019', "'")
+        for m in re.finditer(rf'(?<![\w@+.-]){re.escape(base)}(?![\w@+-])' + r'|\bci\b|workflow|github action' * ci, low):
+            if BAN_BEFORE.search(low[:m.start()]) or BAN_AFTER.search(low[m.end():]):
+                return True
+    return False
 
 
 def limits(files, request):
@@ -480,6 +498,7 @@ def tree_sum(x, weights):
 def score_files(files, request, weights, rules=True):
     """[(probability, [reasons])] in the order of files. rules=False leaves out what limits() finds (the benchmark does that)."""
     out = []
+    parts = list(clauses(request)) if rules else []
     names, usual, (barred, allowed) = weights['signals'], weights['usual'], limits(files, request) if rules else ({}, set())
     for f, x in zip(files, features(files, request)):
         if f[0] in barred:
@@ -488,7 +507,7 @@ def score_files(files, request, weights, rules=True):
         row = [x[n] for n in names]
         z = tree_sum(row, weights)
         p, why = sigmoid(z), {}
-        if f[0] in allowed or x['asked_by_name'] and not (rules and another_path(f[0], [g[0] for g in files], request)):  # reviewers rarely have such a file taken out (bench/real/train.py prints how often)
+        if f[0] in allowed or x['asked_by_name'] and not (rules and (another_path(f[0], [g[0] for g in files], request) or not_wanted(f[0], parts))):  # reviewers rarely have such a file taken out (bench/real/train.py prints how often)
             p = min(p, weights['cut_free'] / 2)
         elif p > weights['cut_free'] / 2:
             # a reason counts by how far the score falls when its signal is set to the usual value of a wanted file

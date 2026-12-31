@@ -47,58 +47,8 @@ that stayed.
 | New script + that same Haiku answer | 73% |
 | Old Claude skill (three verdicts, no score, so this measure is hard on it) | 33% |
 
-- The new script beats the file type rule by 25 points (95% interval 18 to 35). Reading the request is worth 17 of its points
-  (10 to 27).
-- **A plain Haiku prompt is still 5 points ahead of the script** (interval: 13 ahead to 9 behind). So the script is
-  close to it here, not shown to be equal.
-- Adding the script to the Haiku answer does not clearly catch more (+2 points, -2 to 12). It does rank better overall:
-  average precision 0.73 against 0.58 (+0.15, 0.08 to 0.22).
-- With the line it ships with, the script catches 66% and marks 4.4% of the files that stayed. It still puts a mark on 29% of the
-  pull requests nobody complained about (old script 35%). With the model it is 73%, 4.7% and 21%.
-- The old Claude skill caught 75% and marked 11.2%. At that rate the new script with the model catches 80% (1 to 23 points
-  more) and the script alone 73% (no clear difference).
-
-**Test 2: does the request decide?** Two real pull requests of one repository are put into one diff. With the request of the
-first, the files of the second do not belong, and the other way round. 300 repositories, every mix scored with both
-requests. A method that ignores the request gets exactly 50%.
-
-| How often a file that does not belong ranks above one that does | |
-|---|---|
-| Old sidetrack script (pattern flags) | 50% |
-| Keyword search with the request | 80% |
-| **New script, no model** | **84%** |
-| Claude Haiku 5.5 with a plain prompt (160 of the 600) | 95% |
-| New script + that same Haiku answer (the same 160) | 96% |
-
-The new script beats the keyword search by 4 points (2 to 6). **Here a model is clearly better:** it understands a request that
-shares no words with the code. Use the script in a hook or CI, and add a model when you can.
-
-**Test 3: does it understand "do not touch"?** A few plain rules read limits such as "don't touch anything except src/parser.py". They were tried
-on 276 newer requests (September to December 2026) from repositories in no other set. Two model readers said which files each request puts off limits.
-
-| | Marks that are right | Off limits files found | Requests with a wrong mark |
-|---|---|---|---|
-| Old rule: any file name after "do not change" or "leave" | 80% (70 of 87) | 28% | 15 |
-| **New rules** | **86%** (93 of 108, interval 66% to 99%) | 33% | 4 |
-
-**The gain in right marks is not proven** (+6 points, -15 to 24), so this test was not a win. Fewer requests get a wrong mark (4 against 15), but that
-count was only compared afterwards. **The rules miss two thirds of the off limits files.** Those files get their usual score, and a model can
-still find them. An earlier test gave 80% right marks against 44%. Its errors were used to improve the rules.
-
-How it was measured (tests 1 and 2):
-
-- Every method gets the request and the diff, nothing else. The request is the prompt saved in the pull request, else the linked
-  issue, else the title (112 of 250). Agents may edit a title after the work.
-- *Taken out* means: a person asked for that file to go, two model readers agree that the comment says so, and the merged pull
-  request does not have it. The readers never see a score. No person has checked the labels.
-- The method and the plan were committed before both tests were built, and each was scored once. Two earlier tests are
-  spent, and both let some later reviewer comments through to the methods. [PLAN.md](PLAN.md) has every plan and every result.
-- 42 of the 214 repositories belong to an owner that also has a repository in the fitting data. Without them: 67%, file type rule 44%.
-- Tests 1 and 2 score the script without the rules of test 3, which were rewritten later. Turned on, they mark 2 files of one pull request in test 1
-  (66.2% becomes 66.9%), and test 2 stays the same to a tenth of a point.
-- Intervals draw whole repositories again 10,000 times (2,000 for average precision and test 2, 5,000 for test 3),
-  with the same draw for both methods. All numbers: [test 1](bench/real/named_test_results.json), [test 2](bench/real/mixed_test_results.json),
-  [test 3](bench/real/limits_test_results.json).
+The script beats the file type rule by 25 points (95% interval 18 to 35). A plain Haiku prompt is still 5 points ahead of the
+script (13 ahead to 9 behind), so add a model when you can. [All three tests, and how they were measured](#the-tests-in-full).
 
 ## Use it
 
@@ -155,9 +105,10 @@ marketplace, no separate install command. Skip that one `cp` if you only want th
    rare words in common, the same folder, one naming the other. A fix also touches files the request never mentions.
 3. It adds what kind of file each one is, and scores everything with 100 small decision trees (`scripts/weights.json`, plain
    Python). They were fitted on 796 files that reviewers had taken out, and on diffs shown with the right and with the wrong
-   request. Without a model, a file the request asks for by name is never marked, unless a limit covers it.
+   request. Without a model, a file the request asks for by name is never marked. A name in a
+   sentence that may forbid it ("No package-lock.json changes", "skip x.py") does not count as asking.
 4. Plain rules read limits in the request, such as "do not touch the LICENSE", "don't touch anything except src/parser.py" or "only change
-   docs/". A file outside such a limit is marked. A sentence the rules do not clearly understand decides nothing ([test 3](#does-it-work)).
+   docs/". A file outside such a limit is marked. A sentence the rules do not clearly understand sets no limit, and the file keeps its usual score ([test 3](#the-tests-in-full)).
 5. With `--judged`, the model's score and this score are mixed. A model can overrule a limit, but the file and the reason stay in the list.
 6. `SKILL.md` has Claude score the files, read the marked ones and end with accept, edit or split.
 
@@ -184,6 +135,64 @@ The script also lists patterns worth a second look, whatever the request was.
 The old test for these flags is still here: 43 diffs the author wrote, 35 of 36 expected flags found, none extra
 (`python3 bench/run_bench.py`, [results](bench/results.md)). It checks the pattern matcher, not scope.
 
+## The tests in full
+
+**Test 1**, the table [above](#does-it-work):
+
+- The new script beats the file type rule by 25 points (95% interval 18 to 35). Reading the request is worth 17 of its points
+  (10 to 27).
+- **A plain Haiku prompt is still 5 points ahead of the script** (interval: 13 ahead to 9 behind). So the script is
+  close to it here, not shown to be equal.
+- Adding the script to the Haiku answer does not clearly catch more (+2 points, -2 to 12). It does rank better overall:
+  average precision 0.73 against 0.58 (+0.15, 0.08 to 0.22).
+- With the line it ships with, the script catches 66% and marks 4.4% of the files that stayed. It still puts a mark on 29% of the
+  pull requests nobody complained about (old script 35%). With the model it is 73%, 4.7% and 21%.
+- The old Claude skill caught 75% and marked 11.2%. At that rate the new script with the model catches 80% (1 to 23 points
+  more) and the script alone 73% (no clear difference).
+
+**Test 2: does the request decide?** Two real pull requests of one repository are put into one diff. With the request of the
+first, the files of the second do not belong, and the other way round. 300 repositories, every mix scored with both
+requests. A method that ignores the request gets exactly 50%.
+
+| How often a file that does not belong ranks above one that does | |
+|---|---|
+| Old sidetrack script (pattern flags) | 50% |
+| Keyword search with the request | 80% |
+| **New script, no model** | **84%** |
+| Claude Haiku 5.5 with a plain prompt (160 of the 600) | 95% |
+| New script + that same Haiku answer (the same 160) | 96% |
+
+The new script beats the keyword search by 4 points (2 to 6). **Here a model is clearly better:** it understands a request that
+shares no words with the code. Use the script in a hook or CI, and add a model when you can.
+
+**Test 3: does it understand "do not touch"?** A few plain rules read limits such as "don't touch anything except src/parser.py". They were tried
+on 276 newer requests (September to December 2026) from repositories in no other set. Two model readers said which files each request puts off limits.
+
+| | Marks that are right | Off limits files found | Requests with a wrong mark |
+|---|---|---|---|
+| Old rule: any file name after "do not change" or "leave" | 80% (70 of 87) | 28% | 15 |
+| **New rules** | **86%** (93 of 108, interval 66% to 99%) | 33% | 4 |
+
+**The gain in right marks is not proven** (+6 points, -15 to 24), so this test was not a win. Fewer requests get a wrong mark (4 against 15), but that
+count was only compared afterwards. **The rules miss two thirds of the off limits files.** Those files get their usual score, and a model can
+still find them. An earlier test gave 80% right marks against 44%. Its errors were used to improve the rules.
+
+How it was measured (tests 1 and 2):
+
+- Every method gets the request and the diff, nothing else. The request is the prompt saved in the pull request, else the linked
+  issue, else the title (112 of 250). Agents may edit a title after the work.
+- *Taken out* means: a person asked for that file to go, two model readers agree that the comment says so, and the merged pull
+  request does not have it. The readers never see a score. No person has checked the labels.
+- The method and the plan were committed before both tests were built, and each was scored once. Two earlier tests are
+  spent, and both let some later reviewer comments through to the methods. [PLAN.md](PLAN.md) has every plan and every result.
+- 42 of the 214 repositories belong to an owner that also has a repository in the fitting data. Without them: 67%, file type rule 44%.
+- Tests 1 and 2 score the script without the rules of test 3, which were rewritten later. Turned on, they mark 2 files of one pull request in test 1
+  (66.2% becomes 66.9%). The check that a forbidden name is not a request came
+  after all tests. It changes no score in test 1 and 9 of 4,358 in test 2.
+- Intervals draw whole repositories again 10,000 times (2,000 for average precision and test 2, 5,000 for test 3),
+  with the same draw for both methods. All numbers: [test 1](bench/real/named_test_results.json), [test 2](bench/real/mixed_test_results.json),
+  [test 3](bench/real/limits_test_results.json).
+
 ## Run the tests again
 
 ```bash
@@ -204,8 +213,9 @@ The repo holds pull request ids, file paths, labels and scores. Diffs, requests 
 
 ## Limits
 
-- **It finds only plainly written limits.** "No code changes in this PR" or "leave the login flow alone" goes unnoticed, and the words can even make
-  such a file look asked for. See test 3.
+- **It finds only plainly written limits.** "No code changes in this PR", "leave the login flow alone", "only src/parser.py should be
+  changed", "limited to src/parser.py" and "src/parser.py is the only file you may change" set no limit. The files keep their usual score. See test 3.
+- **A name that is only mentioned counts as asked for.** "The bug showed up after we changed config.py" keeps `config.py` unmarked.
 - **It cannot know intent.** A file you wanted can rank high. The mark means "look", not "wrong".
 - **The script matches words, not meaning.** "Translate the page" does not lead it to `locales/fr.json`.
 - **Many removals are a matter of taste.** Reviewers also take out tests and source edits that look reasonable. The script misses
